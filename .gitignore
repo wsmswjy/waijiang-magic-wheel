@@ -1,0 +1,22 @@
+# Local build output and release artifacts
+dist/
+artifacts/
+installer/payload/
+installer/*.exe
+*.zip
+
+# Local backups and test material (contain personal settings and old builds)
+backup-*/
+backup-before-rebrand-*/
+ui-previews/
+fonts-src/
+
+# Old scratch source, not part of the current project
+SettingsForm.new.cs
+
+# Personal settings and logs
+PenRadial.json
+PenRadial.ini
+*.json.bak*
+*.log
+typed.txt

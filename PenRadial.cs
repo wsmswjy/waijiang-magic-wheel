@@ -1,0 +1,3807 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace PenRadial
+{
+    public static class Logger
+    {
+        static readonly object gate = new object();
+        public static string PathFile = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PenRadial.log");
+        public static void Write(string msg)
+        {
+            try { lock (gate) { File.AppendAllText(PathFile, DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + Environment.NewLine, new UTF8Encoding(false)); } } catch { }
+        }
+    }
+
+    public class Item
+    {
+        public string Label { get; set; }
+        public string Combo { get; set; }
+        public string CspCommand { get; set; }
+        public string CspType { get; set; }
+        public string CspShortcut { get; set; }
+
+        public Item() { Label = ""; Combo = ""; CspCommand = ""; CspType = ""; CspShortcut = ""; }
+        public Item(string label, string combo) { Label = label; Combo = combo; CspCommand = ""; CspType = ""; CspShortcut = ""; }
+
+        [ScriptIgnore]
+        public bool IsValid
+        {
+            get { int m, v; return ComboParser.Parse(Combo, out m, out v); }
+        }
+    }
+
+    public class Profile
+    {
+        public string Name { get; set; }
+        public string Hotkey { get; set; }
+        public List<Item> Items { get; set; }
+
+        public Profile()
+        {
+            Name = "";
+            Hotkey = "";
+            Items = new List<Item>();
+            for (int i = 0; i < 8; i++) Items.Add(new Item("", ""));
+        }
+
+        public Profile Clone()
+        {
+            Profile p = new Profile();
+            p.Name = Name;
+            p.Hotkey = Hotkey;
+            p.Items = new List<Item>();
+            for (int i = 0; i < 8; i++)
+            {
+                Item src = Items[i];
+                Item dst = new Item(src.Label, src.Combo);
+                dst.CspCommand = src.CspCommand;
+                dst.CspType = src.CspType;
+                dst.CspShortcut = src.CspShortcut;
+                p.Items.Add(dst);
+            }
+            return p;
+        }
+    }
+
+    public static class ComboParser
+    {
+        internal static readonly Dictionary<string, int> VkMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            {"Enter",0x0D},{"Return",0x0D},{"Space",0x20},{"Tab",0x09},{"Esc",0x1B},{"Escape",0x1B},
+            {"Backspace",0x08},{"Delete",0x2E},{"Insert",0x2D},{"Home",0x24},{"End",0x23},
+            {"PageUp",0x21},{"PageDown",0x22},{"Left",0x25},{"Up",0x26},{"Right",0x27},{"Down",0x28},
+            {"PrintScreen",0x2C},{"Pause",0x13},{"CapsLock",0x14},
+            {"Minus",0xBD},{"Equal",0xBB},{"Comma",0xBC},{"Period",0xBE},{"Slash",0xBF},{"Backslash",0xDC},
+            {"Semicolon",0xBA},{"Quote",0xDE},{"LBracket",0xDB},{"RBracket",0xDD},{"Backquote",0xC0}
+        };
+
+        public static bool TryVk(string key, out int vk)
+        {
+            vk = 0;
+            if (string.IsNullOrEmpty(key)) return false;
+            if (key.Length == 1)
+            {
+                char ch = char.ToUpperInvariant(key[0]);
+                if (ch >= 'A' && ch <= 'Z') { vk = 0x41 + (ch - 'A'); return true; }
+                if (ch >= '0' && ch <= '9') { vk = 0x30 + (ch - '0'); return true; }
+            }
+            if (key.Length >= 2 && (key[0] == 'F' || key[0] == 'f'))
+            {
+                int n;
+                if (int.TryParse(key.Substring(1), out n) && n >= 1 && n <= 24) { vk = 0x6F + n; return true; }
+            }
+            return VkMap.TryGetValue(key, out vk);
+        }
+
+        public static bool Parse(string combo, out int mods, out int vk)
+        {
+            mods = 0; vk = 0;
+            if (string.IsNullOrEmpty(combo)) return false;
+            string baseKey = null;
+            string[] parts = combo.Split('+');
+            foreach (string raw in parts)
+            {
+                string p = raw.Trim();
+                if (p.Length == 0) continue;
+                if (p.Equals("Ctrl", StringComparison.OrdinalIgnoreCase) || p.Equals("Control", StringComparison.OrdinalIgnoreCase)) mods |= 2;
+                else if (p.Equals("Alt", StringComparison.OrdinalIgnoreCase)) mods |= 1;
+                else if (p.Equals("Shift", StringComparison.OrdinalIgnoreCase)) mods |= 4;
+                else if (p.Equals("Win", StringComparison.OrdinalIgnoreCase) || p.Equals("Windows", StringComparison.OrdinalIgnoreCase)) mods |= 8;
+                else baseKey = p;
+            }
+            if (baseKey == null) return false;
+            if (!TryVk(baseKey, out vk)) return false;
+            return true;
+        }
+
+        public static string VkName(int vk)
+        {
+            if (vk >= 0x41 && vk <= 0x5A) return ((char)vk).ToString();
+            if (vk >= 0x30 && vk <= 0x39) return ((char)vk).ToString();
+            if (vk >= 0x70 && vk <= 0x87) return "F" + (vk - 0x6F);
+            foreach (KeyValuePair<string, int> kv in VkMap)
+            {
+                if (kv.Value == vk) return kv.Key;
+            }
+            return "0x" + vk.ToString("X2");
+        }
+    }
+
+    public class Config
+    {
+        public List<string> Apps { get; set; }
+        public bool LightTheme { get; set; }
+        public string Skin { get; set; }
+        public string Font { get; set; }
+        public bool TutorialSeen { get; set; }
+        public bool ToggleMode { get; set; }
+        public bool ReleaseApply { get; set; }
+        public int Radius { get; set; }
+        public double Opacity { get; set; }
+        public List<Profile> Profiles { get; set; }
+
+        public Config()
+        {
+            Apps = new List<string>();
+            LightTheme = true;
+            Skin = "light";
+            Font = "auto";
+            ReleaseApply = true;
+            Radius = 170;
+            Opacity = 0.93;
+            Profiles = new List<Profile>();
+        }
+
+        public static Profile CreateDefaultProfile()
+        {
+            Profile p = new Profile();
+            p.Name = "默认圆盘";
+            p.Hotkey = "Ctrl+Alt+Space";
+            p.Items[0] = new Item("镜像翻转", "Ctrl+Alt+Shift+F9");
+            p.Items[1] = new Item("重做", "Ctrl+Shift+Z");
+            p.Items[2] = new Item("保存", "Ctrl+S");
+            p.Items[3] = new Item("回车", "Enter");
+            p.Items[4] = new Item("删除", "Delete");
+            p.Items[5] = new Item("空格", "Space");
+            p.Items[6] = new Item("Tab", "Tab");
+            p.Items[7] = new Item("Esc", "Esc");
+            return p;
+        }
+
+        public void Normalize()
+        {
+            string skin = SkinManager.NormalizeId(Skin, LightTheme);
+            Skin = skin;
+            Font = SkinFonts.NormalizeFontId(Font);
+            LightTheme = !SkinManager.Get(skin).IsDark;
+            if (Profiles == null) Profiles = new List<Profile>();
+            if (Profiles.Count == 0) Profiles.Add(CreateDefaultProfile());
+            foreach (Profile p in Profiles)
+            {
+                if (p.Items == null) p.Items = new List<Item>();
+                while (p.Items.Count < 8) p.Items.Add(new Item("", ""));
+                if (p.Items.Count > 8) p.Items.RemoveRange(8, p.Items.Count - 8);
+            }
+        }
+
+        static JavaScriptSerializer Ser = new JavaScriptSerializer();
+
+        public static Config Load(string jsonPath, string iniPath)
+        {
+            Config c = null;
+            if (File.Exists(jsonPath))
+            {
+                try { c = Ser.Deserialize<Config>(File.ReadAllText(jsonPath, Encoding.UTF8)); }
+                catch { c = null; }
+            }
+            if (c == null && File.Exists(iniPath))
+            {
+                c = MigrateIni(iniPath);
+            }
+            if (c == null)
+            {
+                c = new Config();
+                c.Profiles.Add(CreateDefaultProfile());
+            }
+            c.Normalize();
+            try { c.Save(jsonPath); } catch { }
+            return c;
+        }
+
+        static Config MigrateIni(string iniPath)
+        {
+            Config c = new Config();
+            Profile p = new Profile();
+            p.Name = "默认圆盘";
+            p.Hotkey = "Ctrl+Alt+Space";
+            foreach (string raw in File.ReadAllLines(iniPath, Encoding.UTF8))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("#") || line.StartsWith(";")) continue;
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = line.Substring(0, eq).Trim();
+                string val = line.Substring(eq + 1).Trim();
+                if (key.Equals("Hotkey", StringComparison.OrdinalIgnoreCase)) p.Hotkey = val;
+                else if (key.Equals("Apps", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (string part in val.Split(','))
+                    {
+                        string a = part.Trim();
+                        if (a.Length > 0) c.Apps.Add(a);
+                    }
+                }
+                else if (key.Equals("Radius", StringComparison.OrdinalIgnoreCase))
+                {
+                    int r; if (int.TryParse(val, out r) && r >= 90 && r <= 420) c.Radius = r;
+                }
+                else if (key.Equals("Opacity", StringComparison.OrdinalIgnoreCase))
+                {
+                    double o; if (double.TryParse(val, out o) && o >= 0.3 && o <= 1.0) c.Opacity = o;
+                }
+                else if (key.Equals("Mode", StringComparison.OrdinalIgnoreCase))
+                {
+                    c.ToggleMode = val.Equals("toggle", StringComparison.OrdinalIgnoreCase);
+                }
+                else if (key.Equals("Theme", StringComparison.OrdinalIgnoreCase))
+                {
+                    c.LightTheme = val.Equals("light", StringComparison.OrdinalIgnoreCase);
+                }
+                else if (key.Equals("ReleaseApply", StringComparison.OrdinalIgnoreCase))
+                {
+                    c.ReleaseApply = !(val == "0" || val.Equals("false", StringComparison.OrdinalIgnoreCase));
+                }
+                else if (key.StartsWith("Item", StringComparison.OrdinalIgnoreCase))
+                {
+                    int idx;
+                    if (!int.TryParse(key.Substring(4), out idx)) continue;
+                    if (idx < 1 || idx > 8) continue;
+                    string label = val;
+                    string combo = "";
+                    int bar = val.IndexOf('|');
+                    if (bar >= 0) { label = val.Substring(0, bar).Trim(); combo = val.Substring(bar + 1).Trim(); }
+                    p.Items[idx - 1] = new Item(label, combo);
+                }
+            }
+            c.Profiles.Add(p);
+            try { File.Copy(iniPath, iniPath + ".bak", true); } catch { }
+            return c;
+        }
+
+        public void Save(string jsonPath)
+        {
+            string json = Ser.Serialize(this);
+            File.WriteAllText(jsonPath, json, new UTF8Encoding(false));
+        }
+    }
+
+    public static class KeySender
+    {
+        [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+        const uint KEYUP = 2;
+
+        static void Down(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); }
+        static void Up(byte vk) { keybd_event(vk, 0, KEYUP, UIntPtr.Zero); }
+
+        public static void Send(int mods, int vk)
+        {
+            if ((mods & 2) != 0) Down(0x11);
+            if ((mods & 1) != 0) Down(0x12);
+            if ((mods & 4) != 0) Down(0x10);
+            if ((mods & 8) != 0) Down(0x5B);
+            Thread.Sleep(20);
+            Down((byte)vk);
+            Thread.Sleep(15);
+            Up((byte)vk);
+            Thread.Sleep(20);
+            if ((mods & 8) != 0) Up(0x5B);
+            if ((mods & 4) != 0) Up(0x10);
+            if ((mods & 1) != 0) Up(0x12);
+            if ((mods & 2) != 0) Up(0x11);
+        }
+
+        static bool IsDown(int vk) { return (HotkeyWindow.GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+        public static void SendRespectHeld(int mods, int vk)
+        {
+            List<int> pressed = new List<int>();
+            if ((mods & 2) != 0 && !IsDown(0x11)) { Down(0x11); pressed.Add(0x11); }
+            if ((mods & 1) != 0 && !IsDown(0x12)) { Down(0x12); pressed.Add(0x12); }
+            if ((mods & 4) != 0 && !IsDown(0x10)) { Down(0x10); pressed.Add(0x10); }
+            if ((mods & 8) != 0 && !IsDown(0x5B)) { Down(0x5B); pressed.Add(0x5B); }
+            if (pressed.Count > 0) Thread.Sleep(20);
+            Down((byte)vk);
+            Thread.Sleep(15);
+            Up((byte)vk);
+            Thread.Sleep(20);
+            for (int i = pressed.Count - 1; i >= 0; i--) Up((byte)pressed[i]);
+        }
+    }
+
+    public class HotkeyWindow : NativeWindow
+    {
+        public event Action Pressed;
+        int id;
+        public bool Ok = true;
+        public int Mods;
+        public int Vk;
+
+        public HotkeyWindow(int id, int mods, int vk)
+        {
+            this.id = id;
+            this.Mods = mods;
+            this.Vk = vk;
+            CreateHandle(new CreateParams());
+            if (!RegisterHotKey(Handle, id, (uint)mods, (uint)vk)) Ok = false;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0312 && m.WParam.ToInt32() == id)
+            {
+                Action h = Pressed;
+                if (h != null) h();
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        public void DisposeHotkey()
+        {
+            try { UnregisterHotKey(Handle, id); } catch { }
+            DestroyHandle();
+        }
+
+        [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+        [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+        [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
+    }
+
+    public class KeyRingHook
+    {
+        const int WH_KEYBOARD_LL = 13;
+        const int WM_KEYDOWN = 0x0100;
+        const int WM_SYSKEYDOWN = 0x0104;
+        const int WM_KEYUP = 0x0101;
+        const int WM_SYSKEYUP = 0x0105;
+        const uint LLKHF_INJECTED = 0x10;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct KBDLLHOOKSTRUCT { public uint vkCode; public uint scanCode; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+
+        delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+        [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+        [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        public static readonly int[] Keys = { 0x57, 0x45, 0x44, 0x43, 0x58, 0x5A, 0x41, 0x51 };
+        HookProc proc;
+        IntPtr hook;
+        public Action<int> OnDirection;
+
+        public bool Installed { get { return hook != IntPtr.Zero; } }
+
+        public void Install()
+        {
+            if (hook != IntPtr.Zero) return;
+            proc = HookCallback;
+            hook = SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
+            Logger.Write("ring hook install ok=" + (hook != IntPtr.Zero) + " err=" + Marshal.GetLastWin32Error());
+        }
+
+        public void Uninstall()
+        {
+            if (hook != IntPtr.Zero) { UnhookWindowsHookEx(hook); hook = IntPtr.Zero; }
+        }
+
+        IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0)
+            {
+                int msg = wParam.ToInt32();
+                if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP)
+                {
+                    KBDLLHOOKSTRUCT k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+                    if ((k.flags & LLKHF_INJECTED) == 0)
+                    {
+                        int idx = -1;
+                        for (int i = 0; i < Keys.Length; i++) { if (Keys[i] == (int)k.vkCode) { idx = i; break; } }
+                        if (idx >= 0)
+                        {
+                            bool ctrl = (HotkeyWindow.GetAsyncKeyState(0x11) & 0x8000) != 0;
+                            bool alt = (HotkeyWindow.GetAsyncKeyState(0x12) & 0x8000) != 0;
+                            bool win = (HotkeyWindow.GetAsyncKeyState(0x5B) & 0x8000) != 0 || (HotkeyWindow.GetAsyncKeyState(0x5C) & 0x8000) != 0;
+                            if (!ctrl && !alt && !win)
+                            {
+                                if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+                                {
+                                    Action<int> h = OnDirection;
+                                    if (h != null) h(idx);
+                                }
+                                return (IntPtr)1;
+                            }
+                        }
+                    }
+                }
+            }
+            return CallNextHookEx(hook, nCode, wParam, lParam);
+        }
+    }
+
+    public class RadialForm : Form
+    {
+        Config cfg;
+        Profile profile;
+        int active = -1;
+        int radius = 170;
+
+        Color Bg = Color.FromArgb(30, 30, 38);
+        Color SectorColor = Color.FromArgb(58, 58, 72);
+        Color ActiveColor = Color.FromArgb(238, 138, 66);
+        Color TextColor = Color.FromArgb(238, 238, 244);
+        Color DimColor = Color.FromArgb(150, 150, 162);
+        Color RingColor = Color.FromArgb(20, 20, 26);
+        Color CenterColor = Color.FromArgb(22, 22, 28);
+        Color SepColor = Color.FromArgb(18, 18, 24);
+        Color ActiveTextColor = Color.FromArgb(30, 22, 16);
+        Color ActiveSubColor = Color.FromArgb(80, 50, 30);
+
+        public RadialForm(Config c)
+        {
+            cfg = c;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            TopMost = true;
+            ShowInTaskbar = false;
+            DoubleBuffered = true;
+            BackColor = Bg;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+        }
+
+        public void UpdateConfig(Config c) { cfg = c; }
+        public void SetProfile(Profile p) { profile = p; }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000;
+                cp.ExStyle |= 0x00000080;
+                return cp;
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0021) { m.Result = (IntPtr)3; return; }
+            base.WndProc(ref m);
+        }
+
+        public void ShowAt(Point p)
+        {
+            if (profile == null || profile.Items == null || profile.Items.Count < 8) return;
+            radius = cfg.Radius;
+            SkinPalette sp = SkinManager.Get(cfg.Skin);
+            Bg = sp.Bg;
+            SectorColor = sp.Card2;
+            ActiveColor = sp.Accent;
+            TextColor = sp.Text;
+            DimColor = sp.Sub;
+            RingColor = sp.Border;
+            CenterColor = sp.Card;
+            SepColor = sp.Border;
+            ActiveTextColor = sp.OnAccent;
+            ActiveSubColor = sp.OnAccent;
+            int size = radius * 2;
+            int x = p.X - radius;
+            int y = p.Y - radius;
+            try
+            {
+                Rectangle wa = Screen.FromPoint(p).Bounds;
+                if (x < wa.Left) x = wa.Left;
+                if (y < wa.Top) y = wa.Top;
+                if (x + size > wa.Right) x = wa.Right - size;
+                if (y + size > wa.Bottom) y = wa.Bottom - size;
+            }
+            catch { }
+            Bounds = new Rectangle(x, y, size, size);
+            Opacity = cfg.Opacity;
+            using (GraphicsPath gp = new GraphicsPath())
+            {
+                gp.AddEllipse(0, 0, size - 1, size - 1);
+                Region = new Region(gp);
+            }
+            active = -1;
+            Invalidate();
+            Show();
+            BringToFront();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Bg);
+
+            int cx = radius;
+            int cy = radius;
+            int box = radius * 2 - 4;
+            float sweep = 45f;
+
+            for (int i = 0; i < 8; i++)
+            {
+                float start = -90f + i * 45f - 22.5f;
+                using (SolidBrush b = new SolidBrush(i == active ? ActiveColor : SectorColor))
+                {
+                    g.FillPie(b, 2, 2, box, box, start, sweep);
+                }
+            }
+
+            using (Pen sep = new Pen(SepColor, 2f))
+            {
+                for (int i = 0; i < 8; i++)
+                {
+                    double a = (-90.0 + i * 45.0 + 22.5) * Math.PI / 180.0;
+                    float x2 = cx + (float)(Math.Cos(a) * (radius - 4));
+                    float y2 = cy + (float)(Math.Sin(a) * (radius - 4));
+                    g.DrawLine(sep, cx, cy, x2, y2);
+                }
+            }
+
+            using (SolidBrush centerBrush = new SolidBrush(CenterColor))
+            {
+                g.FillEllipse(centerBrush, cx - 54, cy - 54, 108, 108);
+            }
+            using (Pen ring = new Pen(RingColor, 2f))
+            {
+                g.DrawEllipse(ring, cx - 54, cy - 54, 108, 108);
+            }
+
+            using (Font fName = SkinFonts.Create(cfg.Skin, cfg.Font, 11f, FontStyle.Bold, "Microsoft YaHei UI"))
+            using (Font fKey = new Font("Consolas", 9f, FontStyle.Regular))
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+
+                for (int i = 0; i < 8; i++)
+                {
+                    double a = (-90.0 + i * 45.0) * Math.PI / 180.0;
+                    float lx = cx + (float)(Math.Cos(a) * radius * 0.63);
+                    float ly = cy + (float)(Math.Sin(a) * radius * 0.63);
+                    Item it = profile.Items[i];
+                    string label = string.IsNullOrEmpty(it.Label) ? "-" : it.Label;
+                    string keyText = it.IsValid ? it.Combo : "未设置";
+
+                    bool act = (i == active);
+                    using (SolidBrush tb = new SolidBrush(act ? ActiveTextColor : TextColor))
+                    {
+                        g.DrawString(label, fName, tb, lx, ly - 10, sf);
+                    }
+                    using (SolidBrush kb = new SolidBrush(act ? ActiveSubColor : DimColor))
+                    {
+                        g.DrawString(keyText, fKey, kb, lx, ly + 13, sf);
+                    }
+                }
+
+                using (SolidBrush hint = new SolidBrush(DimColor))
+                using (Font fHint = SkinFonts.Create(cfg.Skin, cfg.Font, 9f, FontStyle.Regular, "Microsoft YaHei UI"))
+                using (Font fHintSmall = SkinFonts.Create(cfg.Skin, cfg.Font, 7.5f, FontStyle.Regular, "Microsoft YaHei UI"))
+                {
+                    g.DrawString("松开执行", fHint, hint, cx, cy - 8, sf);
+                    g.DrawString("点中心取消", fHintSmall, hint, cx, cy + 12, sf);
+                }
+            }
+        }
+
+        public int ActiveIndex { get { return active; } }
+
+        public void UpdateActiveFromCursor()
+        {
+            if (!Visible) return;
+            Point p = PointToClient(Cursor.Position);
+            UpdateActive(p);
+        }
+
+        void UpdateActive(Point p)
+        {
+            int dx = p.X - radius;
+            int dy = p.Y - radius;
+            double dist = Math.Sqrt((double)dx * dx + (double)dy * dy);
+            int idx = -1;
+            if (dist > 52)
+            {
+                double ang = Math.Atan2(dy, dx) * 180.0 / Math.PI;
+                double fromTop = (ang + 90.0 + 360.0) % 360.0;
+                idx = (int)Math.Floor((fromTop + 22.5) / 45.0) % 8;
+            }
+            if (idx != active) { active = idx; Invalidate(); }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            UpdateActive(e.Location);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            UpdateActive(e.Location);
+            if (active < 0) { HideMenu(); return; }
+            ExecuteActive();
+        }
+
+        public void HideMenu()
+        {
+            active = -1;
+            Hide();
+        }
+
+        public void ExecuteSector(int idx)
+        {
+            if (idx >= 0 && profile != null && profile.Items != null && idx < profile.Items.Count)
+            {
+                Item it = profile.Items[idx];
+                int m, v;
+                if (ComboParser.Parse(it.Combo, out m, out v)) KeySender.Send(m, v);
+            }
+            HideMenu();
+        }
+
+        public void ExecuteActive()
+        {
+            ExecuteSector(active);
+        }
+    }
+
+    public static class StartupMgr
+    {
+        public static string LnkPath
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "PenRadial.lnk"); }
+        }
+
+        public static void Set(bool on)
+        {
+            string lnk = LnkPath;
+            if (!on)
+            {
+                try { if (File.Exists(lnk)) File.Delete(lnk); } catch { }
+                return;
+            }
+            try
+            {
+                string exe = Application.ExecutablePath;
+                Type t = Type.GetTypeFromProgID("WScript.Shell");
+                object shell = Activator.CreateInstance(t);
+                object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+                Type st = sc.GetType();
+                st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { exe });
+                st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { "--tray" });
+                st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Path.GetDirectoryName(exe) });
+                st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "歪的魔幻轮盘（后台运行）" });
+                st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+            }
+            catch { }
+        }
+    }
+
+    public static class CspWorkspace
+    {
+        public class Row
+        {
+            public long Id;
+            public string Type;
+            public string Command;
+            public string Key;
+            public int Mod;
+        }
+
+        public class AutoAction
+        {
+            public string Uuid;
+            public string Name;
+            public string File;
+        }
+
+        public class ToolRow
+        {
+            public long Id;
+            public string Key;
+            public string Uuid;
+        }
+
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern int sqlite3_open_v2(byte[] filename, out IntPtr db, int flags, IntPtr vfs);
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern int sqlite3_prepare_v2(IntPtr db, byte[] sql, int nByte, out IntPtr stmt, IntPtr tail);
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern int sqlite3_step(IntPtr stmt);
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern IntPtr sqlite3_column_text(IntPtr stmt, int col);
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern int sqlite3_column_bytes(IntPtr stmt, int col);
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern long sqlite3_column_int64(IntPtr stmt, int col);
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern int sqlite3_finalize(IntPtr stmt);
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern int sqlite3_close(IntPtr db);
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern int sqlite3_exec(IntPtr db, byte[] sql, IntPtr cb, IntPtr arg, out IntPtr errmsg);
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern IntPtr sqlite3_errmsg(IntPtr db);
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern void sqlite3_free(IntPtr p);
+
+        static byte[] Z(string s) { return Encoding.UTF8.GetBytes(s + "\0"); }
+
+        static string Text(IntPtr stmt, int col)
+        {
+            IntPtr p = sqlite3_column_text(stmt, col);
+            int n = sqlite3_column_bytes(stmt, col);
+            if (p == IntPtr.Zero || n <= 0) return "";
+            byte[] b = new byte[n];
+            Marshal.Copy(p, b, 0, n);
+            return Encoding.UTF8.GetString(b);
+        }
+
+        static string Err(IntPtr db) { try { return Marshal.PtrToStringAnsi(sqlite3_errmsg(db)); } catch { return ""; } }
+
+        public static string WorkSpaceDir
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CELSYSUserData", "CELSYS", "CLIPStudioPaintVer1_5_0", "WorkSpace"); }
+        }
+
+        static bool GetCurrent(string dir, out string file, out string name)
+        {
+            file = null; name = null;
+            string info = Path.Combine(dir, "workspacelistinfo.spwi");
+            if (!File.Exists(info)) return false;
+            IntPtr db;
+            if (sqlite3_open_v2(Z(info), out db, 1, IntPtr.Zero) != 0) return false;
+            try
+            {
+                IntPtr st;
+                if (sqlite3_prepare_v2(db, Z("select workspacecurrentfilename, workspacecurrentname from workspacecurrent limit 1"), -1, out st, IntPtr.Zero) == 0)
+                {
+                    try
+                    {
+                        if (sqlite3_step(st) == 100)
+                        {
+                            file = Text(st, 0);
+                            name = Text(st, 1);
+                        }
+                    }
+                    finally { sqlite3_finalize(st); }
+                }
+            }
+            finally { sqlite3_close(db); }
+            return !string.IsNullOrEmpty(file);
+        }
+
+        static List<Row> ReadRows(string path, out string err)
+        {
+            err = "";
+            List<Row> list = new List<Row>();
+            IntPtr db;
+            if (sqlite3_open_v2(Z(path), out db, 1, IntPtr.Zero) != 0) { err = "打不开文件"; return list; }
+            try
+            {
+                IntPtr st;
+                if (sqlite3_prepare_v2(db, Z("select _PW_ID, menucommandtype, menucommand, shortcut, modifier from workspaceshortcutmenu"), -1, out st, IntPtr.Zero) != 0)
+                {
+                    err = Err(db);
+                    return list;
+                }
+                try
+                {
+                    while (sqlite3_step(st) == 100)
+                    {
+                        Row r = new Row();
+                        r.Id = sqlite3_column_int64(st, 0);
+                        r.Type = Text(st, 1);
+                        r.Command = Text(st, 2);
+                        r.Key = Text(st, 3);
+                        r.Mod = (int)sqlite3_column_int64(st, 4);
+                        list.Add(r);
+                    }
+                }
+                finally { sqlite3_finalize(st); }
+            }
+            finally { sqlite3_close(db); }
+            return list;
+        }
+
+        static List<ToolRow> ReadToolRows(string path, out string err)
+        {
+            err = "";
+            List<ToolRow> list = new List<ToolRow>();
+            IntPtr db;
+            if (sqlite3_open_v2(Z(path), out db, 1, IntPtr.Zero) != 0) { err = "打不开文件"; return list; }
+            try
+            {
+                IntPtr st;
+                if (sqlite3_prepare_v2(db, Z("select _PW_ID, shortcut, hex(uuid) from workspaceshortcuttool"), -1, out st, IntPtr.Zero) != 0)
+                {
+                    err = Err(db);
+                    return list;
+                }
+                try
+                {
+                    while (sqlite3_step(st) == 100)
+                    {
+                        ToolRow r = new ToolRow();
+                        r.Id = sqlite3_column_int64(st, 0);
+                        r.Key = Text(st, 1);
+                        r.Uuid = Text(st, 2);
+                        list.Add(r);
+                    }
+                }
+                finally { sqlite3_finalize(st); }
+            }
+            finally { sqlite3_close(db); }
+            return list;
+        }
+
+        static bool Exec(string path, string sql, out string err)
+        {
+            err = "";
+            IntPtr db;
+            if (sqlite3_open_v2(Z(path), out db, 2, IntPtr.Zero) != 0) { err = "打不开文件"; return false; }
+            try
+            {
+                IntPtr em;
+                int rc = sqlite3_exec(db, Z(sql), IntPtr.Zero, IntPtr.Zero, out em);
+                if (em != IntPtr.Zero)
+                {
+                    err = Marshal.PtrToStringAnsi(em);
+                    sqlite3_free(em);
+                }
+                return rc == 0;
+            }
+            finally { sqlite3_close(db); }
+        }
+
+        static string Esc(string s) { return (s == null ? "" : s).Replace("'", "''"); }
+
+        // Convert our combo text (Ctrl+Alt+Shift+F10 etc.) to CSP's "KEY" + modifier bits (Alt=1, Shift=2, Ctrl=4).
+        public static string KeyForCombo(string combo, out int cspMods)
+        {
+            cspMods = 0;
+            int mods, vk;
+            if (!ComboParser.Parse(combo, out mods, out vk)) return null;
+            if ((mods & 8) != 0) return null;
+            if ((mods & 1) != 0) cspMods |= 1;
+            if ((mods & 4) != 0) cspMods |= 2;
+            if ((mods & 2) != 0) cspMods |= 4;
+            if (vk >= 0x41 && vk <= 0x5A) return ((char)vk).ToString();
+            if (vk >= 0x30 && vk <= 0x39) return ((char)vk).ToString();
+            if (vk >= 0x70 && vk <= 0x87) return "F" + (vk - 0x6F);
+            switch (vk)
+            {
+                case 0x0D: return "ENTER";
+                case 0x20: return "SPACE";
+                case 0x09: return "TAB";
+                case 0x1B: return "ESC";
+                case 0x08: return "BACKSPACE";
+                case 0x2E: return "DELETE";
+                case 0x24: return "HOME";
+                case 0x23: return "END";
+                case 0x21: return "PAGEUP";
+                case 0x22: return "PAGEDOWN";
+                case 0x25: return "LEFT";
+                case 0x26: return "UP";
+                case 0x27: return "RIGHT";
+                case 0x28: return "DOWN";
+                case 0x2D: return "INSERT";
+                case 0xBD: return "-";
+                case 0xBB: return "=";
+                case 0xBC: return ",";
+                case 0xBE: return ".";
+                case 0xBF: return "/";
+                case 0xDC: return "\\";
+                case 0xBA: return ";";
+                case 0xDE: return "'";
+                case 0xDB: return "[";
+                case 0xDD: return "]";
+                case 0xC0: return "`";
+                case 0x6A: return "NUM*";
+                case 0x6B: return "NUM+";
+                case 0x6D: return "NUM-";
+                case 0x6E: return "NUM.";
+                case 0x6F: return "NUM/";
+                default: return null;
+            }
+        }
+
+        public static bool IsCspRunning()
+        {
+            try { return Process.GetProcessesByName("CLIPStudioPaint").Length > 0; }
+            catch { return false; }
+        }
+
+        // Writes wheel sector shortcuts into the current CSP workspace.
+        // workDir == null/empty means use the real CELSYSUserData path (for tests pass a temp dir).
+        public static bool Sync(Config cfg, string workDir, out string message)
+        {
+            message = "";
+            if (string.IsNullOrEmpty(workDir)) workDir = WorkSpaceDir;
+            string file, name;
+            if (!GetCurrent(workDir, out file, out name))
+            {
+                message = "找不到 CSP 当前工作区（workspacelistinfo.spwi），请先在 CSP 里保存/登记工作区。";
+                return false;
+            }
+            string main = Path.Combine(workDir, file);
+            if (!File.Exists(main))
+            {
+                message = "找不到 CSP 工作区文件：" + main;
+                return false;
+            }
+            string err;
+            List<Row> rows = ReadRows(main, out err);
+            if (rows.Count == 0)
+            {
+                message = "读取 CSP 工作区失败：" + err;
+                return false;
+            }
+            List<ToolRow> toolRows = ReadToolRows(main, out err);
+
+            int bound = 0, updated = 0, skipped = 0;
+            List<string> notes = new List<string>();
+            HashSet<string> usedCommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // First: auto-bind sectors that don't yet know their CSP command, by matching the current combo
+            foreach (Profile p in cfg.Profiles)
+            {
+                foreach (Item it in p.Items)
+                {
+                    if (string.IsNullOrEmpty(it.Combo)) continue;
+                    if (!string.IsNullOrEmpty(it.CspCommand)) continue;
+                    int m;
+                    string key = KeyForCombo(it.Combo, out m);
+                    if (key == null) { skipped++; continue; }
+                    Row first = null;
+                    bool ambiguous = false;
+                    foreach (Row r in rows)
+                    {
+                        if (r.Mod == m && r.Key.Equals(key, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (first == null) first = r;
+                            else if (!(r.Command == first.Command && r.Type == first.Type)) { ambiguous = true; break; }
+                        }
+                    }
+                    ToolRow toolFirst = null;
+                    bool toolAmbiguous = false;
+                    if (m == 0)
+                    {
+                        foreach (ToolRow t in toolRows)
+                        {
+                            if (string.IsNullOrEmpty(t.Key) || t.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (!t.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) continue;
+                            if (toolFirst == null) toolFirst = t;
+                            else if (!t.Uuid.Equals(toolFirst.Uuid, StringComparison.OrdinalIgnoreCase)) { toolAmbiguous = true; break; }
+                        }
+                    }
+                    if (first != null && toolFirst != null) ambiguous = true;
+                    if (ambiguous || toolAmbiguous)
+                    {
+                        skipped++;
+                        notes.Add("「" + p.Name + " / " + it.Label + "」匹配到多个 CSP 快捷键，未绑定");
+                        continue;
+                    }
+                    if (first == null && toolFirst == null)
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    if (first != null)
+                    {
+                        it.CspCommand = first.Command;
+                        it.CspType = first.Type;
+                        it.CspShortcut = first.Key + "|" + first.Mod;
+                    }
+                    else
+                    {
+                        it.CspCommand = toolFirst.Uuid;
+                        it.CspType = "tool";
+                        it.CspShortcut = key + "|0";
+                    }
+                    bound++;
+                }
+            }
+
+            // Second: build update list for bound sectors whose combo differs from CspShortcut
+            List<Item> changedItems = new List<Item>();
+            List<Row> targets = new List<Row>();
+            List<string> newKeys = new List<string>();
+            List<int> newMods = new List<int>();
+            List<Item> changedToolItems = new List<Item>();
+            List<string> toolChangeKeys = new List<string>();
+            List<string> toolChangeUuids = new List<string>();
+            HashSet<string> seenCmds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Profile p in cfg.Profiles)
+            {
+                foreach (Item it in p.Items)
+                {
+                    if (string.IsNullOrEmpty(it.CspCommand) || string.IsNullOrEmpty(it.Combo)) continue;
+                    int m;
+                    string key = KeyForCombo(it.Combo, out m);
+                    if (key == null)
+                    {
+                        notes.Add("「" + it.Label + "」的组合键 " + it.Combo + " 无法转成 CSP 格式，已跳过");
+                        skipped++;
+                        continue;
+                    }
+                    if (it.CspType == "tool")
+                    {
+                        if (m != 0)
+                        {
+                            notes.Add("工具「" + it.Label + "」的快捷键只能用单个按键，已跳过");
+                            skipped++;
+                            continue;
+                        }
+                        ToolRow tr = null;
+                        foreach (ToolRow t in toolRows)
+                        {
+                            if (t.Uuid.Equals(it.CspCommand, StringComparison.OrdinalIgnoreCase)) { tr = t; break; }
+                        }
+                        if (tr == null)
+                        {
+                            notes.Add("在 CSP 工具表里找不到工具 " + it.CspCommand + "（扇区「" + it.Label + "」）");
+                            skipped++;
+                            continue;
+                        }
+                        string currentToolSig = (string.IsNullOrEmpty(tr.Key) || tr.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase)) ? "" : tr.Key + "|0";
+                        string newToolSig = key + "|0";
+                        if (currentToolSig == newToolSig) { it.CspShortcut = newToolSig; continue; }
+                        if (!seenCmds.Add("tool:" + it.CspCommand))
+                        {
+                            notes.Add("CSP 工具快捷键被多个扇区绑定，只写入第一个");
+                            skipped++;
+                            continue;
+                        }
+                        changedToolItems.Add(it);
+                        toolChangeKeys.Add(key);
+                        toolChangeUuids.Add(it.CspCommand);
+                        updated++;
+                        continue;
+                    }
+                    string sig = key + "|" + m;
+                    if (it.CspShortcut == sig) continue;
+                    string cmdSig = it.CspType + ":" + it.CspCommand;
+                    if (!seenCmds.Add(cmdSig))
+                    {
+                        notes.Add("CSP 命令 " + it.CspCommand + " 被多个扇区绑定，只写入第一个");
+                        skipped++;
+                        continue;
+                    }
+                    Row target = null;
+                    if (!string.IsNullOrEmpty(it.CspShortcut))
+                    {
+                        string[] parts = it.CspShortcut.Split('|');
+                        int om;
+                        if (parts.Length == 2 && int.TryParse(parts[1], out om))
+                        {
+                            foreach (Row r in rows)
+                            {
+                                if (r.Command == it.CspCommand && r.Type == it.CspType && r.Mod == om && r.Key.Equals(parts[0], StringComparison.OrdinalIgnoreCase)) { target = r; break; }
+                            }
+                        }
+                    }
+                    if (target == null)
+                    {
+                        foreach (Row r in rows)
+                        {
+                            if (r.Command == it.CspCommand && (string.IsNullOrEmpty(it.CspType) || r.Type == it.CspType)) { target = r; break; }
+                        }
+                    }
+                    if (target == null)
+                    {
+                        notes.Add("在 CSP 工作区里找不到命令 " + it.CspCommand + "（扇区「" + it.Label + "」）");
+                        skipped++;
+                        continue;
+                    }
+                    changedItems.Add(it);
+                    targets.Add(target);
+                    newKeys.Add(key);
+                    newMods.Add(m);
+                    updated++;
+                }
+            }
+
+            if (updated > 0)
+            {
+                // Backup before modifying
+                try
+                {
+                    string bdir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "歪的魔幻轮盘", "CspBackup");
+                    Directory.CreateDirectory(bdir);
+                    string ts = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
+                    File.Copy(main, Path.Combine(bdir, Path.GetFileName(main) + "." + ts + ".bak"), true);
+                    string modBak = Path.Combine(workDir, "Modified", file);
+                    if (File.Exists(modBak)) File.Copy(modBak, Path.Combine(bdir, "Modified_" + Path.GetFileName(modBak) + "." + ts + ".bak"), true);
+                }
+                catch { }
+
+                string script = "BEGIN;\n";
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    Row t = targets[i];
+                    script += "UPDATE workspaceshortcutmenu SET shortcut='" + Esc(newKeys[i]) + "', modifier=" + newMods[i] +
+                              " WHERE menucommand='" + Esc(t.Command) + "' AND menucommandtype='" + Esc(t.Type) +
+                              "' AND shortcut='" + Esc(t.Key) + "' AND modifier=" + t.Mod + ";\n";
+                }
+                for (int i = 0; i < changedToolItems.Count; i++)
+                {
+                    script += "UPDATE workspaceshortcuttool SET shortcut='" + Esc(toolChangeKeys[i]) +
+                              "' WHERE hex(uuid)='" + Esc(toolChangeUuids[i].ToUpperInvariant()) + "';\n";
+                }
+                script += "COMMIT;";
+
+                string e1;
+                if (!Exec(main, script, out e1))
+                {
+                    message = "写入 CSP 工作区失败：" + e1 + "\n文件：" + main;
+                    return false;
+                }
+                string modPath = Path.Combine(workDir, "Modified", file);
+                if (File.Exists(modPath))
+                {
+                    string e2;
+                    if (!Exec(modPath, script, out e2))
+                    {
+                        message = "主工作区已写入，但 Modified 副本写入失败：" + e2;
+                        return false;
+                    }
+                }
+                for (int i = 0; i < changedItems.Count; i++) changedItems[i].CspShortcut = newKeys[i] + "|" + newMods[i];
+                for (int i = 0; i < changedToolItems.Count; i++) changedToolItems[i].CspShortcut = toolChangeKeys[i] + "|0";
+            }
+
+            System.Text.StringBuilder sb = new StringBuilder();
+            if (updated > 0)
+                sb.Append("已写入 CSP 工作区「" + name + "」：" + updated + " 个快捷键已更新。");
+            else
+                sb.Append("CSP 工作区「" + name + "」已是最新：没有需要更新的快捷键。");
+            if (bound > 0) sb.Append("\n自动绑定扇区：" + bound + " 个。");
+            if (skipped > 0) sb.Append("\n无需处理/跳过：" + skipped + " 个（纯按键扇区、或未找到对应 CSP 命令）。");
+            foreach (string n in notes) sb.Append("\n· " + n);
+            sb.Append("\n\n请重新打开 CSP（或重新读取工作区）使新快捷键生效。");
+            message = sb.ToString();
+            return true;
+        }
+
+        static string ResolveDir(string workDir) { return string.IsNullOrEmpty(workDir) ? WorkSpaceDir : workDir; }
+
+        static int FindBytes(byte[] data, byte[] pat, int start)
+        {
+            for (int i = start; i <= data.Length - pat.Length; i++)
+            {
+                int j = 0;
+                while (j < pat.Length && data[i + j] == pat[j]) j++;
+                if (j == pat.Length) return i;
+            }
+            return -1;
+        }
+
+        static List<int> FindAll(byte[] data, byte[] pat)
+        {
+            List<int> list = new List<int>();
+            int pos = 0;
+            while (true)
+            {
+                int i = FindBytes(data, pat, pos);
+                if (i < 0) break;
+                list.Add(i);
+                pos = i + 1;
+            }
+            return list;
+        }
+
+        public static List<AutoAction> ListAutoActions(string workDir, out string err)
+        {
+            err = "";
+            List<AutoAction> list = new List<AutoAction>();
+            try
+            {
+                string dir = ResolveDir(workDir);
+                string actionDir = Path.Combine(Path.GetDirectoryName(dir), "Action");
+                if (!Directory.Exists(actionDir)) { err = "找不到 CSP 自动动作文件夹"; return list; }
+                string[] files = Directory.GetFiles(actionDir, "user_*.laf");
+                Array.Sort(files);
+                byte[] nameKey = Encoding.ASCII.GetBytes("actionName\x06\x01");
+                byte[] uuidKey = Encoding.ASCII.GetBytes("actionUuid\x06\x01");
+                foreach (string p in files)
+                {
+                    byte[] data;
+                    try { data = File.ReadAllBytes(p); } catch { continue; }
+                    List<int> ups = FindAll(data, uuidKey);
+                    List<int> nps = FindAll(data, nameKey);
+                    bool[] used = new bool[nps.Count];
+                    foreach (int upos in ups)
+                    {
+                        int best = -1, bestDist = int.MaxValue;
+                        for (int i = 0; i < nps.Count; i++)
+                        {
+                            if (used[i]) continue;
+                            int d = Math.Abs(nps[i] - upos);
+                            if (d < bestDist) { bestDist = d; best = i; }
+                        }
+                        if (best < 0 || bestDist > 1000) continue;
+                        int up = upos + uuidKey.Length;
+                        if (up >= data.Length) continue;
+                        int ulen = data[up];
+                        if (ulen <= 0 || ulen >= 0x80 || up + 1 + ulen > data.Length) continue;
+                        string uuid = Encoding.ASCII.GetString(data, up + 1, ulen);
+                        int np = nps[best] + nameKey.Length;
+                        if (np >= data.Length) continue;
+                        int nlen = data[np];
+                        if (nlen <= 0 || nlen >= 0x80 || np + 1 + nlen > data.Length) continue;
+                        string name = Encoding.UTF8.GetString(data, np + 1, nlen);
+                        used[best] = true;
+                        AutoAction a = new AutoAction();
+                        a.Uuid = uuid;
+                        a.Name = name;
+                        a.File = Path.GetFileName(p);
+                        list.Add(a);
+                    }
+                }
+            }
+            catch (Exception ex) { err = ex.Message; }
+            return list;
+        }
+
+        public static List<Row> GetCurrentRows(string workDir, out string file, out string name, out string err)
+        {
+            err = "";
+            string dir = ResolveDir(workDir);
+            if (!GetCurrent(dir, out file, out name)) { err = "找不到 CSP 当前工作区"; return new List<Row>(); }
+            return ReadRows(Path.Combine(dir, file), out err);
+        }
+
+        public static List<ToolRow> GetCurrentToolRows(string workDir, out string file, out string name, out string err)
+        {
+            err = "";
+            string dir = ResolveDir(workDir);
+            if (!GetCurrent(dir, out file, out name)) { err = "找不到 CSP 当前工作区"; return new List<ToolRow>(); }
+            return ReadToolRows(Path.Combine(dir, file), out err);
+        }
+
+        public static string ComboText(string key, int mod)
+        {
+            if (string.IsNullOrEmpty(key) || key.Equals("NULL", StringComparison.OrdinalIgnoreCase)) return "";
+            string s = "";
+            if ((mod & 4) != 0) s += "Ctrl+";
+            if ((mod & 1) != 0) s += "Alt+";
+            if ((mod & 2) != 0) s += "Shift+";
+            return s + key;
+        }
+
+        public static bool FindFreeCombo(List<Profile> profiles, HashSet<string> extraUsed, string workDir, out string combo, out string key, out int mod)
+        {
+            combo = null; key = null; mod = 0;
+            HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string file, name, err;
+            List<Row> rows = GetCurrentRows(workDir, out file, out name, out err);
+            foreach (Row r in rows)
+            {
+                if (!string.IsNullOrEmpty(r.Key) && !r.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase))
+                    used.Add(r.Key.ToUpperInvariant() + "|" + r.Mod);
+            }
+            if (profiles != null)
+            {
+                foreach (Profile p in profiles)
+                {
+                    string k; int m;
+                    k = KeyForCombo(p.Hotkey, out m);
+                    if (k != null) used.Add(k.ToUpperInvariant() + "|" + m);
+                    if (p.Items == null) continue;
+                    foreach (Item it in p.Items)
+                    {
+                        if (string.IsNullOrEmpty(it.Combo)) continue;
+                        k = KeyForCombo(it.Combo, out m);
+                        if (k != null) used.Add(k.ToUpperInvariant() + "|" + m);
+                    }
+                }
+            }
+            if (extraUsed != null) foreach (string s in extraUsed) used.Add(s.ToUpperInvariant());
+            string[] prefixes = { "Ctrl+Alt+Shift+", "Ctrl+Alt+", "Ctrl+Shift+", "Alt+Shift+" };
+            foreach (string pre in prefixes)
+            {
+                for (char c = 'A'; c <= 'Z'; c++)
+                {
+                    string cand = pre + c;
+                    string ck; int cm;
+                    ck = KeyForCombo(cand, out cm);
+                    if (ck == null) continue;
+                    if (used.Contains(ck.ToUpperInvariant() + "|" + cm)) continue;
+                    combo = cand; key = ck; mod = cm; return true;
+                }
+                for (char c = '0'; c <= '9'; c++)
+                {
+                    string cand = pre + c;
+                    string ck; int cm;
+                    ck = KeyForCombo(cand, out cm);
+                    if (ck == null) continue;
+                    if (used.Contains(ck.ToUpperInvariant() + "|" + cm)) continue;
+                    combo = cand; key = ck; mod = cm; return true;
+                }
+                for (int f = 1; f <= 12; f++)
+                {
+                    string cand = pre + "F" + f;
+                    string ck; int cm;
+                    ck = KeyForCombo(cand, out cm);
+                    if (ck == null) continue;
+                    if (used.Contains(ck.ToUpperInvariant() + "|" + cm)) continue;
+                    combo = cand; key = ck; mod = cm; return true;
+                }
+            }
+            return false;
+        }
+
+        // Tool shortcuts are single keys. Find a free one that is not used by any
+        // menu/tool shortcut, wheel hotkey or sector, and not one of the ring keys.
+        public static bool FindFreeToolKey(List<Profile> profiles, HashSet<string> extraUsed, string workDir, out string key)
+        {
+            key = null;
+            HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string file, name, err;
+            List<Row> rows = GetCurrentRows(workDir, out file, out name, out err);
+            foreach (Row r in rows)
+            {
+                if (r.Mod == 0 && !string.IsNullOrEmpty(r.Key) && !r.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase))
+                    used.Add(r.Key.ToUpperInvariant());
+            }
+            List<ToolRow> tools = GetCurrentToolRows(workDir, out file, out name, out err);
+            foreach (ToolRow t in tools)
+            {
+                if (!string.IsNullOrEmpty(t.Key) && !t.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase))
+                    used.Add(t.Key.ToUpperInvariant());
+            }
+            if (profiles != null)
+            {
+                foreach (Profile p in profiles)
+                {
+                    string k; int m;
+                    k = KeyForCombo(p.Hotkey, out m);
+                    if (k != null && m == 0) used.Add(k.ToUpperInvariant());
+                    if (p.Items == null) continue;
+                    foreach (Item it in p.Items)
+                    {
+                        if (string.IsNullOrEmpty(it.Combo)) continue;
+                        k = KeyForCombo(it.Combo, out m);
+                        if (k != null && m == 0) used.Add(k.ToUpperInvariant());
+                    }
+                }
+            }
+            if (extraUsed != null) foreach (string s in extraUsed) used.Add(s.ToUpperInvariant());
+            const string ring = "QWEADZXC";
+            string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            for (int i = 0; i < letters.Length; i++)
+            {
+                string cand = letters[i].ToString();
+                if (ring.IndexOf(letters[i]) >= 0) continue;
+                if (used.Contains(cand)) continue;
+                key = cand;
+                return true;
+            }
+            for (char c = '0'; c <= '9'; c++)
+            {
+                string cand = c.ToString();
+                if (used.Contains(cand)) continue;
+                key = cand;
+                return true;
+            }
+            return false;
+        }
+
+        static bool BackupWorkspace(string workDir, string file)
+        {
+            try
+            {
+                string bdir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "歪的魔幻轮盘", "CspBackup");
+                Directory.CreateDirectory(bdir);
+                string ts = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
+                string main = Path.Combine(workDir, file);
+                if (File.Exists(main)) File.Copy(main, Path.Combine(bdir, file + "." + ts + ".bak"), true);
+                string mod = Path.Combine(workDir, "Modified", file);
+                if (File.Exists(mod)) File.Copy(mod, Path.Combine(bdir, "Modified_" + file + "." + ts + ".bak"), true);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        // Create one backup before a batch of automatic shortcut writes.
+        public static bool BackupNow(string workDir, out string message)
+        {
+            message = "";
+            string dir = ResolveDir(workDir);
+            string file, name;
+            if (!GetCurrent(dir, out file, out name)) { message = "找不到 CSP 当前工作区"; return false; }
+            if (!BackupWorkspace(dir, file)) { message = "创建 CSP 工作区备份失败"; return false; }
+            message = "已备份 CSP 工作区「" + name + "」。";
+            return true;
+        }
+
+        static bool ApplySetOneFile(string path, string command, string type, string key, int mod, out string err)
+        {
+            err = "";
+            List<Row> rows = ReadRows(path, out err);
+            if (rows.Count == 0) return err == "";
+            Row target = null;
+            foreach (Row r in rows)
+            {
+                if (r.Command == command && (string.IsNullOrEmpty(type) || r.Type == type))
+                {
+                    if (target == null) target = r;
+                    if (string.IsNullOrEmpty(r.Key) || r.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase)) { target = r; break; }
+                }
+            }
+            string sql;
+            if (target == null)
+            {
+                string ty = string.IsNullOrEmpty(type) ? "advancedcommand" : type;
+                sql = "INSERT INTO workspaceshortcutmenu (menucommandtype, menucommand, shortcut, modifier) VALUES ('" + Esc(ty) + "','" + Esc(command) + "','" + Esc(key) + "'," + mod + ");";
+            }
+            else
+            {
+                sql = "UPDATE workspaceshortcutmenu SET shortcut='" + Esc(key) + "', modifier=" + mod + " WHERE menucommand='" + Esc(command) + "' AND menucommandtype='" + Esc(target.Type) + "' AND shortcut='" + Esc(target.Key) + "' AND modifier=" + target.Mod + ";";
+            }
+            return Exec(path, "BEGIN;\n" + sql + "\nCOMMIT;", out err);
+        }
+
+        static bool ApplyToolKeyOneFile(string path, string uuid, string key, bool requireRow, out string err)
+        {
+            err = "";
+            List<ToolRow> rows = ReadToolRows(path, out err);
+            if (rows.Count == 0 && err != "") return false;
+            bool found = false;
+            foreach (ToolRow r in rows)
+            {
+                if (string.Equals(r.Uuid, uuid, StringComparison.OrdinalIgnoreCase)) { found = true; break; }
+            }
+            if (!found)
+            {
+                if (requireRow) { err = "CSP 工具表里找不到该工具"; return false; }
+                return true;
+            }
+            string sql = "BEGIN;\nUPDATE workspaceshortcuttool SET shortcut='" + Esc(key) + "' WHERE hex(uuid)='" + Esc(uuid.ToUpperInvariant()) + "';\nCOMMIT;";
+            return Exec(path, sql, out err);
+        }
+
+        public static bool SetToolShortcut(string uuid, string key, string workDir, out string message)
+        {
+            return SetToolShortcut(uuid, key, workDir, true, out message);
+        }
+
+        public static bool SetToolShortcut(string uuid, string key, string workDir, bool backup, out string message)
+        {
+            message = "";
+            string dir = ResolveDir(workDir);
+            string file, name;
+            if (!GetCurrent(dir, out file, out name)) { message = "找不到 CSP 当前工作区"; return false; }
+            if (string.IsNullOrEmpty(uuid)) { message = "工具 ID 为空"; return false; }
+            if (string.IsNullOrEmpty(key)) { message = "工具快捷键为空"; return false; }
+            key = key.ToUpperInvariant();
+            string main = Path.Combine(dir, file);
+            if (!File.Exists(main)) { message = "找不到工作区文件：" + main; return false; }
+            if (backup) BackupWorkspace(dir, file);
+            string e;
+            if (!ApplyToolKeyOneFile(main, uuid, key, true, out e)) { message = "写入 CSP 工具快捷键失败：" + e; return false; }
+            string modPath = Path.Combine(dir, "Modified", file);
+            if (File.Exists(modPath))
+            {
+                if (!ApplyToolKeyOneFile(modPath, uuid, key, false, out e)) { message = "主工作区已写入，但 Modified 副本写入失败：" + e; return false; }
+            }
+            message = "已写入工具快捷键：" + key;
+            return true;
+        }
+
+        public static bool SetCommandShortcut(string command, string type, string combo, string workDir, out string message)
+        {
+            return SetCommandShortcut(command, type, combo, workDir, true, out message);
+        }
+
+        public static bool SetCommandShortcut(string command, string type, string combo, string workDir, bool backup, out string message)
+        {
+            message = "";
+            string dir = ResolveDir(workDir);
+            string file, name;
+            if (!GetCurrent(dir, out file, out name))
+            {
+                message = "找不到 CSP 当前工作区";
+                return false;
+            }
+            int mod; string key = KeyForCombo(combo, out mod);
+            if (key == null) { message = "组合键无法转换成 CSP 格式：" + combo; return false; }
+            string main = Path.Combine(dir, file);
+            if (!File.Exists(main)) { message = "找不到工作区文件：" + main; return false; }
+            if (backup) BackupWorkspace(dir, file);
+            string e;
+            if (!ApplySetOneFile(main, command, type, key, mod, out e)) { message = "写入 CSP 工作区失败：" + e; return false; }
+            string modPath = Path.Combine(dir, "Modified", file);
+            if (File.Exists(modPath))
+            {
+                if (!ApplySetOneFile(modPath, command, type, key, mod, out e)) { message = "主工作区已写入，但 Modified 副本写入失败：" + e; return false; }
+            }
+            message = "已写入 "+ name +"：" + combo;
+            return true;
+        }
+    }
+
+    public class CspFunction
+    {
+        public string Kind;      // menu / tool / auto
+        public string Name;
+        public string Command;   // menu command id or auto action uuid
+        public string Type;
+        public string ToolUuid;
+        public string[] Aliases;
+    }
+
+    public static class CspFunctionCatalog
+    {
+        public const string Data = @"filenew|advancedcommand|新建|新建,新建文件,新建画布,新画布,新規,新规
+fileopen|advancedcommand|打開|开启,打开,打开文件,打开画布,打開
+fileclose|advancedcommand|關閉|关闭,关闭文件,关闭画布,關閉
+filesave|advancedcommand|保存|保存,保存文件,保存画布,儲存
+filesaveas|advancedcommand|另存新檔|另存为,另存新文件,另存新档,另存新檔
+fileprint|advancedcommand|印刷|印刷,打印,打印文件
+applicationpreference|advancedcommand|環境設定|偏好设置,环境设定,环境设置,環境設定,设定,设置,首选项
+applicationshortcutsetting|advancedcommand|捷徑鍵設定|快捷方式设置,快捷键,快捷键設定,快捷键设定,快捷键设置,捷径键设定,捷徑鍵設定
+applicationmodifykeysetting|advancedcommand|設定修飾鍵|修饰键,修饰键设置,設定修飾鍵,设定修饰键
+applicationquit|advancedcommand|結束CLIPSTUDIOPAINT|关闭程序,結束,結束CLIPSTUDIOPAINT,结束,结束CLIPSTUDIOPAINT,结束程序,退出,退出程序
+undo|basiccommand|撤銷|复原,復原,撤銷,撤销,还原
+redo|basiccommand|重做|恢复,重做,重做一步,重复,重複
+cut|basiccommand|剪下|剪下,剪切,裁切
+copy|basiccommand|複製|复制,拷贝,複製
+paste|basiccommand|貼上|粘贴,貼上,贴上,贴入
+editpasteatshownposition|advancedcommand|貼上至顯示位置|原位粘贴,粘贴到显示位置,粘贴至显示位置,貼上至顯示位置,贴上至显示位置
+clear|basiccommand|刪除|删除,刪除,清除,清除选区内容
+editclearoutofselectarea|advancedcommand|刪除選擇範圍外|删除选区外,删除选择范围外,刪除選擇範圍外,清除选区外
+editpaint|advancedcommand|填充|填充,填充前景色,填满
+filterhsv|advancedcommand|色相・彩度・明度|色相/彩度/明度,色相/饱和度/明度,色相・彩度・明度,色相饱和度明度,色調補償,色調補償/色相・彩度・明度,色调补偿,色调补偿/色相・彩度・明度
+filterinvert|advancedcommand|色調反轉|反相,色調反轉,色调反转,负片
+transformstretch|advancedcommand|放大・縮小・旋轉|变形,变形/放大・缩小・旋转,变换,放大・縮小・旋轉,放大・缩小・旋转,放大缩小旋转,缩放旋转,自由变换,變形,變形/放大・縮小・旋轉
+transformfree|advancedcommand|自由變形|自由变形,自由變形
+layernew|advancedcommand|新點陣圖層|新图层,新建图层,新建点阵图层,新点阵图层,新點陣圖層
+layerfoldernewandinsert|advancedcommand|建立資料夾並插入圖層|建立資料夾並插入圖層,建立资料夹并插入图层,新建文件夹并插入图层
+layercancelfolder|advancedcommand|解除圖層資料夾|取消图层文件夹,解除图层资料夹,解除圖層資料夾,解除文件夹
+layerchangebelowclip|advancedcommand|用下一圖層剪裁|剪贴到下一图层,用下一图层剪裁,用下一圖層剪裁,設定圖層,設定圖層/用下一圖層剪裁,设定图层,设定图层/用下一图层剪裁,设置图层
+layermergelowerlayer|advancedcommand|與下一圖層組合|与下一图层组合,与下层合并,向下合并,與下一圖層組合
+layermergeselectedlayer|advancedcommand|組合選擇的圖層|合并所选图层,合并选择的图层,組合選擇的圖層,组合选择的图层
+layermergevisiblelayer|advancedcommand|組合顯示圖層|合并可见图层,合并显示图层,組合顯示圖層,组合显示图层
+layerselectupperlayer|advancedcommand|上一圖層|上一图层,上一圖層,設為編輯對象/上一圖層,设为编辑对象/上一图层,选择上一图层
+layerselectlowerlayer|advancedcommand|下一圖層|下一图层,下一圖層,选择下一图层
+selectall|basiccommand|全部選擇|全选,全部选择,全部選擇,选择全部
+selectdeselect|advancedcommand|解除選擇|取消选区,取消选择,解除选择,解除選擇
+selectreselect|advancedcommand|再選擇|再选择,再選擇,重新选择,重选
+selectinvert|advancedcommand|反轉選擇範圍|反向选择,反轉選擇範圍,反转选区,反转选择范围,反选
+viewrotateleft|advancedcommand|左旋轉|向左旋转,左旋轉,左旋转,旋轉・反轉/左旋轉,旋转・反转/左旋转,旋转画布向左
+viewrotateright|advancedcommand|右旋轉|右旋轉,右旋转,向右旋转,旋转画布向右
+viewzoomout|advancedcommand|縮小|縮小,缩小,缩小显示,缩小画面,视图缩小
+viewpixelsize|advancedcommand|100%|100%,像素大小,原始大小,实际大小
+viewwholesize|advancedcommand|整體顯示|整体显示,整页显示,整體顯示,适合屏幕,适合窗口
+viewreset|advancedcommand|重置顯示位置|重置显示,重置显示位置,重置视图,重置顯示位置
+viewrulerbar|advancedcommand|尺標|尺标,尺標,尺规,显示标尺,标尺
+viewsnapruler|advancedcommand|對齊到尺規|对齐到尺规,对齐到标尺,對齊到尺規
+viewsnapspecialruler|advancedcommand|對齊到特殊尺規|对齐到特殊尺规,對齊到特殊尺規
+viewsnapgrid|advancedcommand|對齊到柵格|对齐到栅格,对齐到网格,對齊到柵格
+viewtogglespecialrulersnap|advancedcommand|切換要對齊的特殊尺規|切换特殊尺规对齐,切换要对齐的特殊尺规,切換要對齊的特殊尺規
+helponlinehowto|advancedcommand|使用方法講座|使用指南,使用方法講座,使用方法讲座,帮助,教程
+viewzoomin|advancedcommand|放大|放大,放大显示,放大画面,视图放大
+animationplaystop|advancedcommand|播放/停止|停止,动画播放停止,播放,播放/停止,播放停止,播放或停止
+animationenableonionskin|advancedcommand|开关洋葱皮|开关洋葱皮,开关洋蔥皮,显示洋葱皮,洋葱皮开关,洋葱皮显示,開關洋蔥皮,隐藏洋葱皮
+animationonionskinsettings|advancedcommand|洋葱皮设置|洋葱皮喜好设置,洋葱皮设定,洋葱皮设置,洋蔥皮設定,洋蔥皮设定
+applicationscreeneyecolorpicker|advancedcommand|屏幕取色|从屏幕取色,从画面取色,屏幕取色,屏幕取色器,屏幕吸色,屏幕颜色拾取,画面取色,画面吸色
+viewreversehorz|advancedcommand|左右反转|左右反轉,左右反转,左右镜像,检视左右反转,水平翻轉,水平翻转,水平翻转显示,水平镜像,镜像翻转
+viewreversevert|advancedcommand|上下反转|上下反轉,上下反转,上下镜像,垂直翻轉,垂直翻转,垂直镜像
+pagenext|advancedcommand|下一画布|下一张,下一张画布,下一画布,下一畫布
+pageprevious|advancedcommand|上一画布|上一张,上一张画布,上一画布,上一畫布
+===TOOLS===
+5285BB0E0B114DB0A03C11728CA55DEF|吸管|取色,取色工具,吸管,吸管工具,吸色,吸色工具,颜色吸管,颜色拾取
+6617F3029B124F159A3E6E28E3A14D45|選擇範圍|范围选择,选区选择,选择范围,選擇範圍
+D9DD066E90D94E51A09871C666666098|自動選擇|自动选择,自動選擇,魔棒,魔法棒
+6A6B33E53D5B49269B660555ACD5E2C7|操作（物件）|对象操作,操作(物件),操作物件,操作（物件）,物件操作
+189FE21482584E399C12620EA1317B1C|操作（選擇圖層）|操作(选择图层),操作选择图层,操作（选择图层）,操作（選擇圖層）,选择图层操作
+B1AA6E0E768E48F5B0C5FB2E9EE0FC3E|移動（手掌）|平移工具,手形工具,手掌工具,抓手,抓手工具,移动(手掌),移动（手掌）,移動（手掌）
+E4B66D39D92E4161A76026500C4A847E|移動（旋轉）|旋转移动,移动（旋转）,移動（旋轉）
+798F5A1149F1487AB88F0508F8937798|線修正|線修正,线修正,线修饰,线条修正
+C0806278160A4D2DBA495F28CE3D3243|橡皮擦|擦除工具,橡皮,橡皮擦
+D4AF2A8DB2534FBF9A11EF388919E28C|沾水筆|筆,沾水筆,沾水笔,鋼筆,钢笔,pen,ペン
+F3FC6F07CCF04F9AA9A3F50C895A7727|草稿|草稿,素描,sketch,pencil,スケッチ
+1EA9B367321D4644BB8C9137F367F537|毛筆|毛筆,毛笔,画笔,筆刷,笔刷,brush,ブラシ
+742D1BFD590B4907B9CF581BD2AE949D|噴槍|噴槍,喷枪,airbrush,エアブラシ
+4BEC420BDA6047559E215105102A65E5|裝飾|裝飾,装饰,修饰,decoration,デコレーション
+E004376567414DC4AF06AF978ADE8272|色彩混合|色彩混合,混色,blend,色混ぜ
+3F96398CB6A845FC9DBDABF12B31B9E5|歪斜|歪斜,液化,液化工具,扭曲,liquify,ゆがみ
+43A9A440C69E451883DAB9A391AF4C67|填充工具|填充工具,填充（工具）,填色工具,油漆桶,fill tool,fill,塗りつぶし
+A2320B43DFFC47C3A406C873F8983FB7|漸層|漸層,渐变,gradient,グラデーション
+1072BFE5AFD9472794B24E40055E3233|移動圖層|移動圖層,移动图层,操作（移動圖層）,move layer,レイヤー移動
+B45A4EB443F74D9A8BD330418749AEDB|透光桌|透光桌,透光台,操作（透光桌）,light table,ライトテーブル
+C4A2410140034E61A4E553593A510280|編輯時間軸|編輯時間軸,编辑时间轴,操作（編輯時間軸）,時間軸,edit timeline,タイムライン編集
+1FB6468C8E49460495D90456A87F06AA|圖形|圖形,图形,figure,図形
+1AA81FB72AF34A7DA48C633D3F674347|文字|文字,文本,text,テキスト
+65E2B935D455486EA028CFB7063E97BB|尺規|尺規,尺子,尺規工具,ruler,定規
+CABE8DA6AD1C4B36BC22E6987C531548|縮放|縮放,缩放,移動（放大）,放大縮小,zoom,ズーム
+83720AF19F47431DA7060142B6A30CCF|漫畫格邊框|漫畫格邊框,漫画格边框,分格邊框,分格边框,漫畫格,漫画格,frame border,コマ枠
+EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,漫画对白框,气球,氣球,气泡,氣泡,balloon,吹き出し";
+
+        public static string Norm(string s)
+        {
+            if (s == null) return "";
+            StringBuilder b = new StringBuilder();
+            foreach (char ch in s)
+            {
+                if (char.IsWhiteSpace(ch)) continue;
+                if (ch == '・' || ch == '·' || ch == '/' || ch == '／' || ch == '【' || ch == '】') continue;
+                char c = ch;
+                if (c == '（') c = '(';
+                else if (c == '）') c = ')';
+                b.Append(char.ToLowerInvariant(c));
+            }
+            return b.ToString();
+        }
+
+        public static List<CspFunction> Build(out string err)
+        {
+            err = "";
+            List<CspFunction> list = new List<CspFunction>();
+            try
+            {
+                bool tool = false;
+                foreach (string raw in Data.Replace("\r", "").Split('\n'))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0) continue;
+                    if (line == "===TOOLS===") { tool = true; continue; }
+                    string[] p = line.Split('|');
+                    CspFunction f = new CspFunction();
+                    if (!tool)
+                    {
+                        if (p.Length < 4) continue;
+                        f.Kind = "menu";
+                        f.Command = p[0];
+                        f.Type = p[1];
+                        f.Name = p[2];
+                        f.Aliases = p[3].Split(',');
+                    }
+                    else
+                    {
+                        if (p.Length < 3) continue;
+                        f.Kind = "tool";
+                        f.ToolUuid = p[0];
+                        f.Name = p[1];
+                        f.Aliases = p[2].Split(',');
+                    }
+                    list.Add(f);
+                }
+            }
+            catch (Exception ex) { err = ex.Message; }
+            return list;
+        }
+    }
+
+    public class SettingsForm : Form
+    {
+        TrayApp app;
+        Config cfg;
+        string jsonPath, iniPath;
+
+        List<Profile> working = new List<Profile>();
+        int current = 0;
+        bool loading = false;
+
+        ListBox profileList;
+        TextBox nameBox, hotkeyBox;
+        TextBox[] labelBoxes = new TextBox[8];
+        TextBox[] comboBoxes = new TextBox[8];
+        Button[] recButtons = new Button[8];
+        Panel[] rowPanels = new Panel[8];
+        ComboBox appCombo, modeCombo, themeCombo, fontCombo;
+        ListBox appList;
+        SkinTrackBar radiusBar, opacityBar;
+        Label radiusVal, opacityVal;
+        CheckBox startupChk;
+        PictureBox skinHeader;
+        TextBox recordingTarget;
+        Button recordingButton;
+        int dragProfileIndex = -1;
+        bool showingFirstRun;
+        Control buttonParent;
+
+        public SettingsForm(TrayApp owner, Config c, string json, string ini)
+        {
+            app = owner;
+            cfg = c;
+            jsonPath = json;
+            iniPath = ini;
+            buttonParent = this;
+
+            Text = "歪的魔幻轮盘";
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(900, 790);
+            KeyPreview = true;
+
+            skinHeader = new PictureBox();
+            skinHeader.SetBounds(0, 0, 900, 160);
+            skinHeader.SizeMode = PictureBoxSizeMode.StretchImage;
+            skinHeader.TabStop = false;
+            Controls.Add(skinHeader);
+
+            SkinTabControl tabs = new SkinTabControl();
+            tabs.SetBounds(20, 168, 860, 560);
+            Controls.Add(tabs);
+
+            TabPage pageDisc = new TabPage("圆盘");
+            pageDisc.BackColor = Color.White;
+            tabs.TabPages.Add(pageDisc);
+
+            TabPage pageGlobal = new TabPage("全局");
+            pageGlobal.BackColor = Color.White;
+            tabs.TabPages.Add(pageGlobal);
+
+            TabPage pageCspTools = new TabPage("CSP 工具");
+            pageCspTools.BackColor = Color.White;
+            tabs.TabPages.Add(pageCspTools);
+
+            Label leftLabel = new Label();
+            leftLabel.Text = "圆盘列表（每个圆盘可用不同热键）";
+            leftLabel.SetBounds(10, 8, 250, 20);
+            pageDisc.Controls.Add(leftLabel);
+
+            profileList = SkinFields.MakeListBox(pageDisc, 10, 30, 240, 370);
+            profileList.AllowDrop = true;
+            profileList.SelectedIndexChanged += OnProfileSelected;
+            profileList.MouseDown += OnProfileListMouseDown;
+            profileList.MouseMove += OnProfileListMouseMove;
+            profileList.MouseUp += OnProfileListMouseUp;
+            profileList.DragEnter += OnProfileListDragEnter;
+            profileList.DragDrop += OnProfileListDragDrop;
+
+            buttonParent = pageDisc;
+            Button newBtn = MakeButton("新建", 10, 410, 70, 28);
+            newBtn.Click += delegate { AddProfile(); };
+            Button dupBtn = MakeButton("复制", 86, 410, 70, 28);
+            dupBtn.Click += delegate { DuplicateProfile(); };
+            Button delBtn = MakeButton("删除", 162, 410, 70, 28);
+            delBtn.Click += delegate { DeleteProfile(); };
+
+            Label hint = new Label();
+            hint.Text = "短按=原按键；呼出后 Q/W/E/A/D/Z/X/C 选方向\r\n拖动 ≡ 换按键；拖动列表换圆盘\r\n点空标签 = 选 CSP 功能";
+            hint.ForeColor = Color.DimGray;
+            hint.SetBounds(10, 448, 260, 60);
+            pageDisc.Controls.Add(hint);
+
+            Label nameLabel = new Label();
+            nameLabel.Text = "名称";
+            nameLabel.SetBounds(280, 8, 40, 20);
+            pageDisc.Controls.Add(nameLabel);
+
+            nameBox = SkinFields.MakeTextBox(pageDisc, 330, 6, 240, 26);
+
+            Label hkLabel = new Label();
+            hkLabel.Text = "热键";
+            hkLabel.SetBounds(280, 44, 40, 20);
+            pageDisc.Controls.Add(hkLabel);
+
+            hotkeyBox = SkinFields.MakeTextBox(pageDisc, 330, 42, 240, 26);
+            hotkeyBox.ReadOnly = true;
+
+            Button recHk = MakeButton("录制热键", 580, 40, 90, 28);
+            recHk.Click += delegate { StartRecording(hotkeyBox, recHk); };
+
+            for (int i = 0; i < 8; i++)
+            {
+                int y = 80 + i * 38;
+                int idx = i;
+
+                Panel row = new SkinCardPanel();
+                row.SetBounds(280, y, 470, 34);
+                row.AllowDrop = true;
+                row.Tag = i;
+                pageDisc.Controls.Add(row);
+                rowPanels[i] = row;
+
+                Label handle = new Label();
+                handle.Text = "≡";
+                handle.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+                handle.ForeColor = Color.DimGray;
+                handle.SetBounds(2, 6, 20, 20);
+                handle.Cursor = Cursors.SizeAll;
+                handle.MouseDown += delegate { StartRowDrag(idx); };
+                row.Controls.Add(handle);
+
+                Label num = new Label();
+                num.Text = (i + 1).ToString();
+                num.SetBounds(26, 8, 20, 18);
+                row.Controls.Add(num);
+
+                TextBox lb = SkinFields.MakeTextBox(row, 48, 3, 120, 26);
+                labelBoxes[i] = lb;
+                lb.Click += delegate { OpenEmptySectorPicker(idx); };
+
+                TextBox cb = SkinFields.MakeTextBox(row, 176, 3, 160, 26);
+                cb.ReadOnly = true;
+                comboBoxes[i] = cb;
+
+                Button rb = MakeButton("录制", 344, 2, 70, 26);
+                rb.Click += delegate { StartRecording(comboBoxes[idx], recButtons[idx]); };
+                row.Controls.Add(rb);
+                recButtons[i] = rb;
+
+                Button clr = MakeButton("清空", 418, 2, 50, 26);
+                clr.Click += delegate { comboBoxes[idx].Text = ""; };
+                row.Controls.Add(clr);
+
+                WireDrag(row, i);
+                WireDrag(handle, i);
+                WireDrag(num, i);
+                WireDrag(lb, i);
+                WireDrag(cb, i);
+                WireDrag(rb, i);
+                WireDrag(clr, i);
+                TutorialService.Attach(row, "reorder");
+                TutorialService.Attach(handle, "reorder");
+                TutorialService.Attach(num, "reorder");
+                TutorialService.Attach(lb, "sectorLabel");
+                TutorialService.Attach(cb, "sectorCombo");
+                TutorialService.Attach(rb, "sectorCombo");
+                TutorialService.Attach(clr, "sectorCombo");
+            }
+
+            buttonParent = pageGlobal;
+
+            Label appLabel = new Label();
+            appLabel.Text = "程序白名单（留空 = 所有程序）";
+            appLabel.SetBounds(10, 10, 280, 20);
+            pageGlobal.Controls.Add(appLabel);
+
+            appCombo = SkinFields.MakeComboBox(pageGlobal, 10, 32, 220, 26);
+            appCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+
+            Button addApp = MakeButton("添加", 236, 30, 60, 26);
+            addApp.Click += delegate
+            {
+                if (appCombo.SelectedItem == null) return;
+                string name = appCombo.SelectedItem.ToString();
+                if (name.Length == 0) return;
+                foreach (object o in appList.Items)
+                {
+                    if (string.Equals(o.ToString(), name, StringComparison.OrdinalIgnoreCase)) return;
+                }
+                appList.Items.Add(name);
+            };
+            Button delApp = MakeButton("删除", 302, 30, 60, 26);
+            delApp.Click += delegate { if (appList.SelectedIndex >= 0) appList.Items.RemoveAt(appList.SelectedIndex); };
+
+            appList = SkinFields.MakeListBox(pageGlobal, 10, 64, 300, 150);
+
+            Label modeLabel = new Label();
+            modeLabel.Text = "模式";
+            modeLabel.SetBounds(380, 10, 40, 20);
+            pageGlobal.Controls.Add(modeLabel);
+            modeCombo = SkinFields.MakeComboBox(pageGlobal, 430, 8, 220, 26);
+            modeCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+            modeCombo.Items.Add("按住热键（松开生效）");
+            modeCombo.Items.Add("按一次显示（再按一次消失）");
+
+            Label themeLabel = new Label();
+            themeLabel.Text = "皮肤";
+            themeLabel.SetBounds(380, 46, 40, 20);
+            pageGlobal.Controls.Add(themeLabel);
+            themeCombo = SkinFields.MakeComboBox(pageGlobal, 430, 44, 160, 26);
+            themeCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+            foreach (SkinPalette sp in SkinManager.All) themeCombo.Items.Add(sp.Name);
+            Label skinHint = new Label();
+            skinHint.Text = "保存后生效";
+            skinHint.ForeColor = Color.DimGray;
+            skinHint.SetBounds(600, 48, 100, 20);
+            pageGlobal.Controls.Add(skinHint);
+
+            Label fontLabel = new Label();
+            fontLabel.Text = "字体";
+            fontLabel.SetBounds(380, 82, 40, 20);
+            pageGlobal.Controls.Add(fontLabel);
+            fontCombo = SkinFields.MakeComboBox(pageGlobal, 430, 80, 160, 26);
+            fontCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+            foreach (string fontName in SkinFonts.FontChoiceNames) fontCombo.Items.Add(fontName);
+            Label fontHint = new Label();
+            fontHint.Text = "保存后生效";
+            fontHint.ForeColor = Color.DimGray;
+            fontHint.SetBounds(600, 84, 100, 20);
+            pageGlobal.Controls.Add(fontHint);
+
+            Label rLabel = new Label();
+            rLabel.Text = "半径";
+            rLabel.SetBounds(380, 118, 40, 20);
+            pageGlobal.Controls.Add(rLabel);
+            radiusBar = new SkinTrackBar();
+            radiusBar.Minimum = 100;
+            radiusBar.Maximum = 300;
+            radiusBar.TickFrequency = 20;
+            radiusBar.SetBounds(430, 110, 220, 34);
+            radiusBar.Scroll += delegate { radiusVal.Text = radiusBar.Value.ToString(); };
+            pageGlobal.Controls.Add(radiusBar);
+            radiusVal = new Label();
+            radiusVal.SetBounds(656, 118, 50, 20);
+            pageGlobal.Controls.Add(radiusVal);
+
+            Label oLabel = new Label();
+            oLabel.Text = "透明";
+            oLabel.SetBounds(380, 154, 40, 20);
+            pageGlobal.Controls.Add(oLabel);
+            opacityBar = new SkinTrackBar();
+            opacityBar.Minimum = 40;
+            opacityBar.Maximum = 100;
+            opacityBar.TickFrequency = 10;
+            opacityBar.SetBounds(430, 146, 220, 34);
+            opacityBar.Scroll += delegate { opacityVal.Text = opacityBar.Value + "%"; };
+            pageGlobal.Controls.Add(opacityBar);
+            opacityVal = new Label();
+            opacityVal.SetBounds(656, 154, 60, 20);
+            pageGlobal.Controls.Add(opacityVal);
+
+            startupChk = new SkinCheckBox();
+            startupChk.Text = "开机自启（登录后自动在后台运行）";
+            startupChk.SetBounds(10, 240, 320, 24);
+            pageGlobal.Controls.Add(startupChk);
+
+            Button cspBtn = MakeButton("保存并同步到 CSP", 10, 280, 220, 30);
+            cspBtn.Click += delegate { SaveAndSyncCsp(); };
+            Label cspNote = new Label();
+            cspNote.Text = "先把 CSP 保存并关闭，再点此按钮：\n圆盘扇区的组合键会写入 CSP 当前工作区。";
+            cspNote.ForeColor = Color.DimGray;
+            cspNote.SetBounds(10, 316, 420, 46);
+            pageGlobal.Controls.Add(cspNote);
+
+            Button aaBtn = MakeButton("CSP 功能库…", 10, 370, 240, 30);
+            aaBtn.Click += delegate
+            {
+                int keepProfile = current;
+                using (CspFunctionLibraryDialog d = new CspFunctionLibraryDialog(this)) { d.ShowDialog(this); }
+                RestoreProfileAfterDialog(keepProfile);
+            };
+            Label aaNote = new Label();
+            aaNote.Text = "点选 CSP 功能放进圆盘空扇区：\n有快捷键就绑定，没有就生成。\n（生成时先关闭 CSP）";
+            aaNote.ForeColor = Color.DimGray;
+            aaNote.SetBounds(10, 406, 240, 80);
+            pageGlobal.Controls.Add(aaNote);
+
+            Button acBtn = MakeButton("自动补全快捷键", 260, 370, 220, 30);
+            acBtn.Click += delegate { AutoCompleteSectorShortcuts(); };
+            Label acNote = new Label();
+            acNote.Text = "扫描圆盘里还没绑定的扇区：\n标签空着时，填了组合键也会自动反查功能并填上名字；\n有现成快捷键就绑定，没有就生成（生成时先关闭 CSP）。";
+            acNote.ForeColor = Color.DimGray;
+            acNote.SetBounds(260, 406, 320, 80);
+            pageGlobal.Controls.Add(acNote);
+
+            buttonParent = pageCspTools;
+            Label cspToolsTitle = new Label();
+            cspToolsTitle.Text = "CSP 辅助工具";
+            cspToolsTitle.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+            cspToolsTitle.SetBounds(10, 14, 400, 24);
+            pageCspTools.Controls.Add(cspToolsTitle);
+
+            Button bindingBtn = MakeButton("绑定管理…", 10, 50, 220, 30);
+            bindingBtn.Click += delegate
+            {
+                using (CspBindingManagerDialog d = new CspBindingManagerDialog(this)) { d.ShowDialog(this); }
+            };
+            Label bindingNote = new Label();
+            bindingNote.Text = "查看每个扇区绑定了哪个 CSP 功能，并可解除圆盘侧的绑定。";
+            bindingNote.ForeColor = Color.DimGray;
+            bindingNote.SetBounds(10, 84, 720, 22);
+            pageCspTools.Controls.Add(bindingNote);
+
+            Button conflictBtn = MakeButton("检查快捷键冲突", 10, 112, 220, 30);
+            conflictBtn.Click += delegate { CheckShortcutConflicts(); };
+            Label conflictNote = new Label();
+            conflictNote.Text = "检查圆盘组合键与 CSP、圆盘热键、系统常用键的冲突，并给出空闲示例。";
+            conflictNote.ForeColor = Color.DimGray;
+            conflictNote.SetBounds(10, 146, 720, 22);
+            pageCspTools.Controls.Add(conflictNote);
+
+            Button backupBtn = MakeButton("CSP 备份/还原…", 10, 174, 220, 30);
+            backupBtn.Click += delegate
+            {
+                using (CspBackupDialog d = new CspBackupDialog(this)) { d.ShowDialog(this); }
+            };
+            Label backupNote = new Label();
+            backupNote.Text = "查看自动写入 CSP 时留下的备份；最新备份在最上面，可一键恢复。\n恢复前需要先保存并关闭 CSP；只还原 CSP 工作区，圆盘配置不会回退。";
+            backupNote.ForeColor = Color.DimGray;
+            backupNote.SetBounds(10, 208, 760, 44);
+            pageCspTools.Controls.Add(backupNote);
+
+            Label cspToolsFooter = new Label();
+            cspToolsFooter.Text = "需要添加普通功能时，可在「全局」页用「CSP 功能库…」点选，或用「自动补全快捷键」按标签/组合键识别。";
+            cspToolsFooter.ForeColor = Color.DimGray;
+            cspToolsFooter.SetBounds(10, 270, 780, 40);
+            pageCspTools.Controls.Add(cspToolsFooter);
+
+            buttonParent = this;
+            Button saveBtn = MakeButton("保存并应用", 490, 742, 110, 30);
+            saveBtn.Click += delegate { SaveAndApply(); };
+            Button previewBtn = MakeButton("预览圆盘", 606, 742, 90, 30);
+            previewBtn.Click += delegate { PreviewCurrent(); };
+            Button quitBtn = MakeButton("退出程序", 702, 742, 80, 30);
+            quitBtn.Click += delegate { app.ExitApp(); };
+            Button closeBtn = MakeButton("关闭窗口", 788, 742, 80, 30);
+            closeBtn.Click += delegate { Hide(); };
+            Button tutorialBtn = MakeButton("总教程索引", 378, 742, 106, 30);
+            tutorialBtn.Click += delegate { TutorialService.ShowIndex(this, null); };
+            Label hoverHint = new Label();
+            hoverHint.Text = "悬停 2 秒看小教程；点右侧看全部";
+            hoverHint.ForeColor = Color.DimGray;
+            hoverHint.SetBounds(10, 748, 360, 20);
+            Controls.Add(hoverHint);
+
+            TutorialService.Attach(profileList, "profiles");
+            TutorialService.Attach(newBtn, "profiles");
+            TutorialService.Attach(dupBtn, "profiles");
+            TutorialService.Attach(delBtn, "profiles");
+            TutorialService.Attach(leftLabel, "profiles");
+            TutorialService.Attach(nameBox, "profiles");
+            TutorialService.Attach(hotkeyBox, "hotkey");
+            TutorialService.Attach(recHk, "hotkey");
+            TutorialService.Attach(hint, "wheel");
+            TutorialService.Attach(nameLabel, "profiles");
+            TutorialService.Attach(hkLabel, "hotkey");
+            TutorialService.Attach(appLabel, "whitelist");
+            TutorialService.Attach(appCombo, "whitelist");
+            TutorialService.Attach(addApp, "whitelist");
+            TutorialService.Attach(delApp, "whitelist");
+            TutorialService.Attach(appList, "whitelist");
+            TutorialService.Attach(modeLabel, "mode");
+            TutorialService.Attach(modeCombo, "mode");
+            TutorialService.Attach(themeLabel, "skin");
+            TutorialService.Attach(themeCombo, "skin");
+            TutorialService.Attach(skinHint, "skin");
+            TutorialService.Attach(fontLabel, "font");
+            TutorialService.Attach(fontCombo, "font");
+            TutorialService.Attach(fontHint, "font");
+            TutorialService.Attach(rLabel, "sliders");
+            TutorialService.Attach(radiusBar, "sliders");
+            TutorialService.Attach(oLabel, "sliders");
+            TutorialService.Attach(opacityBar, "sliders");
+            TutorialService.Attach(startupChk, "startup");
+            TutorialService.Attach(cspBtn, "cspSync");
+            TutorialService.Attach(cspNote, "cspSync");
+            TutorialService.Attach(aaBtn, "cspLibrary");
+            TutorialService.Attach(aaNote, "cspLibrary");
+            TutorialService.Attach(acBtn, "autoComplete");
+            TutorialService.Attach(acNote, "autoComplete");
+            TutorialService.Attach(bindingBtn, "binding");
+            TutorialService.Attach(bindingNote, "binding");
+            TutorialService.Attach(conflictBtn, "conflict");
+            TutorialService.Attach(conflictNote, "conflict");
+            TutorialService.Attach(backupBtn, "backup");
+            TutorialService.Attach(backupNote, "backup");
+            TutorialService.Attach(cspToolsTitle, "binding");
+            TutorialService.Attach(cspToolsFooter, "cspLibrary");
+            TutorialService.Attach(saveBtn, "save");
+            TutorialService.Attach(previewBtn, "preview");
+            TutorialService.Attach(quitBtn, "exit");
+            TutorialService.Attach(closeBtn, "exit");
+            TutorialService.Attach(tutorialBtn, "tutorial");
+            TutorialService.Attach(hoverHint, "tutorial");
+
+            ReloadFromConfig();
+            Logger.Write("SettingsForm ctor handle=0x" + Handle.ToInt64().ToString("X"));
+        }
+
+        Button MakeButton(string text, int x, int y, int w, int h)
+        {
+            SkinButton b = new SkinButton();
+            b.Text = text;
+            b.SetBounds(x, y, w, h);
+            buttonParent.Controls.Add(b);
+            return b;
+        }
+
+        void WireDrag(Control c, int index)
+        {
+            c.AllowDrop = true;
+            c.DragEnter += delegate(object s, DragEventArgs e)
+            {
+                if (e.Data.GetDataPresent(DataFormats.Text)) e.Effect = DragDropEffects.Move;
+            };
+            c.DragDrop += delegate(object s, DragEventArgs e)
+            {
+                if (!e.Data.GetDataPresent(DataFormats.Text)) return;
+                int src;
+                if (!int.TryParse((string)e.Data.GetData(DataFormats.Text), out src)) return;
+                if (src == index) return;
+                Commit();
+                List<Item> items = working[current].Items;
+                Item tmp = items[src];
+                items.RemoveAt(src);
+                items.Insert(index, tmp);
+                LoadRows();
+                e.Effect = DragDropEffects.Move;
+            };
+        }
+
+        void StartRowDrag(int index)
+        {
+            DoDragDrop(index.ToString(), DragDropEffects.Move);
+        }
+
+        Point dragStart;
+
+        void OnProfileListMouseDown(object sender, MouseEventArgs e)
+        {
+            dragStart = e.Location;
+            dragProfileIndex = profileList.IndexFromPoint(e.Location);
+        }
+
+        void OnProfileListMouseMove(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (dragProfileIndex < 0) return;
+            int dx = e.X - dragStart.X;
+            int dy = e.Y - dragStart.Y;
+            if (dx * dx + dy * dy < 64) return;
+            DoDragDrop(dragProfileIndex.ToString(), DragDropEffects.Move);
+            dragProfileIndex = -1;
+        }
+
+        void OnProfileListMouseUp(object sender, MouseEventArgs e)
+        {
+            dragProfileIndex = -1;
+            if (loading) return;
+            if (profileList.SelectedIndex >= 0 && profileList.SelectedIndex != current)
+            {
+                Commit();
+                current = profileList.SelectedIndex;
+                LoadProfile(current);
+            }
+        }
+
+        void OnProfileListDragEnter(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.Text)) e.Effect = DragDropEffects.Move;
+        }
+
+        void OnProfileListDragDrop(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.Text)) return;
+            int src;
+            if (!int.TryParse((string)e.Data.GetData(DataFormats.Text), out src)) return;
+            if (src < 0 || src >= working.Count) return;
+            Point p = profileList.PointToClient(new Point(e.X, e.Y));
+            int dst = profileList.IndexFromPoint(p);
+            if (dst < 0) dst = working.Count - 1;
+            Commit();
+            if (src != dst)
+            {
+                Profile moved = working[src];
+                working.RemoveAt(src);
+                working.Insert(dst, moved);
+            }
+            current = dst;
+            RefreshProfileList();
+            LoadProfile(current);
+            e.Effect = DragDropEffects.Move;
+        }
+
+        void OnProfileSelected(object sender, EventArgs e)
+        {
+            try
+            {
+                Logger.Write("selected idx=" + profileList.SelectedIndex + " current=" + current + " loading=" + loading + " working=" + working.Count);
+                if (loading) return;
+                if (profileList.SelectedIndex < 0) return;
+                int idx = profileList.SelectedIndex;
+                if (idx == current)
+                {
+                    Commit();
+                    LoadProfile(idx);
+                    return;
+                }
+                Commit();
+                current = idx;
+                LoadProfile(idx);
+            }
+            catch (Exception ex) { Logger.Write("selected EXCEPTION: " + ex); throw; }
+        }
+
+        public void ReloadFromConfig()
+        {
+            cfg = app.CurrentConfig;
+            working = new List<Profile>();
+            foreach (Profile p in cfg.Profiles) working.Add(p.Clone());
+            current = 0;
+
+            loading = true;
+            modeCombo.SelectedIndex = cfg.ToggleMode ? 1 : 0;
+            themeCombo.SelectedIndex = SkinManager.IndexOf(cfg.Skin);
+            fontCombo.SelectedIndex = SkinFonts.FontIndexOf(cfg.Font);
+            radiusBar.Value = Math.Max(100, Math.Min(300, cfg.Radius));
+            opacityBar.Value = (int)Math.Max(40, Math.Min(100, Math.Round(cfg.Opacity * 100)));
+            radiusVal.Text = radiusBar.Value.ToString();
+            opacityVal.Text = opacityBar.Value + "%";
+            appList.Items.Clear();
+            foreach (string a in cfg.Apps) appList.Items.Add(a);
+            startupChk.Checked = File.Exists(StartupMgr.LnkPath);
+            loading = false;
+
+            FillAppCombo();
+            RefreshProfileList();
+            LoadProfile(0);
+            ApplySkinToSettings();
+        }
+
+        public void MaybeShowFirstRunTutorial()
+        {
+            if (cfg == null || cfg.TutorialSeen) return;
+            cfg.TutorialSeen = true;
+            try { cfg.Save(jsonPath); } catch { }
+            if (showingFirstRun) return;
+            showingFirstRun = true;
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    showingFirstRun = false;
+                    bool openFull = false;
+                    try { openFull = TutorialService.ShowFirstRun(this); } catch { }
+                    if (openFull)
+                    {
+                        try { TutorialService.ShowIndex(this, "pinCloseCsp"); } catch { }
+                    }
+                });
+            }
+            catch { showingFirstRun = false; }
+        }
+
+        void ApplySkinToSettings()
+        {
+            SkinManager.SetCurrent(cfg.Skin);
+            SkinManager.SetFont(cfg.Font);
+            SkinManager.ApplyToForm(this);
+            if (skinHeader != null)
+            {
+                skinHeader.Image = SkinManager.LoadHeader(SkinManager.CurrentId);
+                skinHeader.BackColor = SkinManager.Current.Bg;
+                skinHeader.Invalidate();
+            }
+        }
+
+        void FillAppCombo()
+        {
+            appCombo.Items.Clear();
+            SortedSet<string> names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (Process p in Process.GetProcesses())
+                {
+                    try
+                    {
+                        if (p.MainWindowHandle != IntPtr.Zero && p.MainWindowTitle.Length > 0)
+                        {
+                            names.Add(p.ProcessName);
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            foreach (string n in names) appCombo.Items.Add(n);
+            if (appCombo.Items.Count > 0) appCombo.SelectedIndex = 0;
+        }
+
+        void RefreshProfileList()
+        {
+            loading = true;
+            profileList.Items.Clear();
+            foreach (Profile p in working) profileList.Items.Add(string.IsNullOrEmpty(p.Name) ? "(未命名)" : p.Name);
+            if (working.Count > 0)
+            {
+                current = Math.Max(0, Math.Min(current, working.Count - 1));
+                profileList.SelectedIndex = current;
+            }
+            loading = false;
+        }
+
+        void LoadProfile(int idx)
+        {
+            Logger.Write("LoadProfile " + idx + " count=" + working.Count + " items=" + ((idx >= 0 && idx < working.Count) ? working[idx].Items.Count : -1));
+            if (idx < 0 || idx >= working.Count) return;
+            current = idx;
+            loading = true;
+            try
+            {
+                Profile p = working[idx];
+                Logger.Write("LoadProfile p.Name=[" + p.Name + "]");
+                nameBox.Text = p.Name;
+                hotkeyBox.Text = p.Hotkey;
+                LoadRows();
+                Logger.Write("LoadProfile after nameBox=[" + nameBox.Text + "] form=0x" + ((FindForm() != null) ? FindForm().Handle.ToInt64() : 0).ToString("X") + " nameHwnd=0x" + nameBox.Handle.ToInt64().ToString("X"));
+            }
+            finally { loading = false; }
+        }
+
+        void LoadRows()
+        {
+            Profile p = working[current];
+            for (int i = 0; i < 8; i++)
+            {
+                labelBoxes[i].Text = p.Items[i].Label;
+                comboBoxes[i].Text = p.Items[i].Combo;
+            }
+        }
+
+        void Commit()
+        {
+            if (working.Count == 0) return;
+            Profile p = working[current];
+            p.Name = nameBox.Text.Trim();
+            p.Hotkey = hotkeyBox.Text.Trim();
+            for (int i = 0; i < 8; i++)
+            {
+                p.Items[i].Label = labelBoxes[i].Text.Trim();
+                p.Items[i].Combo = comboBoxes[i].Text.Trim();
+            }
+        }
+
+        void AddProfile()
+        {
+            Commit();
+            Profile p = new Profile();
+            p.Name = "圆盘 " + (working.Count + 1);
+            working.Add(p);
+            current = working.Count - 1;
+            RefreshProfileList();
+            LoadProfile(current);
+        }
+
+        void DuplicateProfile()
+        {
+            Commit();
+            Profile p = working[current].Clone();
+            p.Name = p.Name + " 副本";
+            p.Hotkey = "";
+            working.Insert(current + 1, p);
+            current = current + 1;
+            RefreshProfileList();
+            LoadProfile(current);
+        }
+
+        void DeleteProfile()
+        {
+            Commit();
+            if (working.Count <= 1) return;
+            working.RemoveAt(current);
+            current = Math.Min(current, working.Count - 1);
+            RefreshProfileList();
+            LoadProfile(current);
+        }
+
+        void StartRecording(TextBox target, Button btn)
+        {
+            if (recordingButton != null) recordingButton.Text = "录制";
+            recordingTarget = target;
+            recordingButton = btn;
+            btn.Text = "按键中…";
+            Focus();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (recordingTarget != null)
+            {
+                if (e.KeyCode == Keys.Escape)
+                {
+                    FinishRecording();
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    return;
+                }
+                if (e.KeyCode == Keys.ControlKey || e.KeyCode == Keys.Menu || e.KeyCode == Keys.ShiftKey || e.KeyCode == Keys.LWin || e.KeyCode == Keys.RWin)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    return;
+                }
+                string combo = BuildCombo(e);
+                int m, v;
+                if (ComboParser.Parse(combo, out m, out v))
+                {
+                    int ridx = ComboIndex(recordingTarget);
+                    string oldCombo = recordingTarget.Text;
+                    string oldLabel = ridx >= 0 ? labelBoxes[ridx].Text : "";
+                    string oldCmd = "", oldType = "", oldShort = "";
+                    if (ridx >= 0)
+                    {
+                        Commit();
+                        Item oldIt = working[current].Items[ridx];
+                        oldCmd = oldIt.CspCommand;
+                        oldType = oldIt.CspType;
+                        oldShort = oldIt.CspShortcut;
+                    }
+                    recordingTarget.Text = combo;
+                    if (ridx >= 0 && !HandleRecordedSectorCombo(ridx, combo))
+                    {
+                        if (ridx >= 0)
+                        {
+                            Item oldIt = working[current].Items[ridx];
+                            oldIt.CspCommand = oldCmd;
+                            oldIt.CspType = oldType;
+                            oldIt.CspShortcut = oldShort;
+                            labelBoxes[ridx].Text = oldLabel;
+                        }
+                        recordingTarget.Text = oldCombo;
+                        FinishRecording();
+                        e.Handled = true;
+                        e.SuppressKeyPress = true;
+                        return;
+                    }
+                    TryAutoFillLabelForRecording(recordingTarget);
+                    FinishRecording();
+                }
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            base.OnKeyDown(e);
+        }
+
+        int ComboIndex(TextBox target)
+        {
+            for (int i = 0; i < comboBoxes.Length; i++)
+            {
+                if (object.ReferenceEquals(comboBoxes[i], target)) return i;
+            }
+            return -1;
+        }
+
+        string BindingNameForItem(Item it)
+        {
+            string err;
+            List<CspFunction> funcs = BuildAllFunctions(out err);
+            string kind = it.CspType == "tool" ? "tool" : "menu";
+            string name = KnownFunctionName(funcs, kind, it.CspCommand);
+            return string.IsNullOrEmpty(name) ? it.CspCommand : name;
+        }
+
+        // Called while recording a sector combo. If this sector is already bound to a CPS
+        // function and the new combo maps to a different function, ask what the user wants.
+        // Returns false if the user cancelled and the old combo should be restored.
+        bool HandleRecordedSectorCombo(int idx, string newCombo)
+        {
+            if (working.Count == 0 || current < 0 || current >= working.Count) return true;
+            Item it = working[current].Items[idx];
+            if (!string.IsNullOrEmpty(it.CspCommand))
+            {
+                ComboFunctionMatch match = FindComboFunction(newCombo);
+                if (match != null)
+                {
+                    bool same;
+                    if (it.CspType == "tool")
+                        same = match.Kind == "tool" && string.Equals(match.ToolUuid, it.CspCommand, StringComparison.OrdinalIgnoreCase);
+                    else
+                        same = match.Kind != "tool" && string.Equals(match.Command, it.CspCommand, StringComparison.OrdinalIgnoreCase);
+                    if (!same)
+                    {
+                        string oldName = BindingNameForItem(it);
+                        string newName = string.IsNullOrEmpty(match.Name) ? (match.Kind == "tool" ? match.ToolUuid : match.Command) : match.Name;
+                        DialogResult r = MessageBox.Show(
+                            "新快捷键 " + newCombo + " 在 CSP 里对应「" + newName + "」。\n" +
+                            "这个扇区当前绑定的是「" + oldName + "」。\n\n" +
+                            "是：改绑到「" + newName + "」\n" +
+                            "否：保留「" + oldName + "」（以后同步时会把它的快捷键改成新快捷键，可能和「" + newName + "」冲突）\n" +
+                            "取消：不修改当前扇区的快捷键",
+                            "歪的魔幻轮盘", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                        if (r == DialogResult.Cancel) return false;
+                        if (r == DialogResult.Yes)
+                        {
+                            it.CspCommand = match.Kind == "tool" ? match.ToolUuid : match.Command;
+                            it.CspType = match.Type;
+                            it.CspShortcut = match.Key + "|" + match.Mod;
+                            if (!string.IsNullOrEmpty(match.Name)) labelBoxes[idx].Text = match.Name;
+                        }
+                    }
+                }
+            }
+            return CheckWheelComboConflict(idx, newCombo);
+        }
+
+        bool CheckWheelComboConflict(int idx, string combo)
+        {
+            int mods;
+            string key = CspWorkspace.KeyForCombo(combo, out mods);
+            if (key == null) return true;
+            List<string> conflicts = new List<string>();
+            for (int pi = 0; pi < working.Count; pi++)
+            {
+                Profile p = working[pi];
+                string k; int m;
+                k = CspWorkspace.KeyForCombo(p.Hotkey, out m);
+                if (k != null && m == mods && k.Equals(key, StringComparison.OrdinalIgnoreCase))
+                    conflicts.Add("圆盘热键「" + p.Hotkey + "」（" + p.Name + "）");
+                for (int i = 0; i < p.Items.Count; i++)
+                {
+                    if (pi == current && i == idx) continue;
+                    Item other = p.Items[i];
+                    if (string.IsNullOrEmpty(other.Combo)) continue;
+                    k = CspWorkspace.KeyForCombo(other.Combo, out m);
+                    if (k != null && m == mods && k.Equals(key, StringComparison.OrdinalIgnoreCase))
+                        conflicts.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区（" + (string.IsNullOrEmpty(other.Label) ? "无标签" : other.Label) + "）");
+                }
+            }
+            if (conflicts.Count == 0) return true;
+
+            Item it = working[current].Items[idx];
+            string suggestion = null;
+            if (it.CspType == "tool")
+            {
+                string fk;
+                if (CspWorkspace.FindFreeToolKey(working, new HashSet<string>(), null, out fk)) suggestion = fk;
+            }
+            else
+            {
+                string fc, fk; int fm;
+                if (CspWorkspace.FindFreeCombo(working, new HashSet<string>(), null, out fc, out fk, out fm)) suggestion = fc;
+            }
+
+            StringBuilder sb = new StringBuilder();
+            sb.Append("快捷键 " + combo + " 和下面的圆盘键冲突：\n");
+            foreach (string c in conflicts) sb.Append("· " + c + "\n");
+            if (!string.IsNullOrEmpty(suggestion))
+            {
+                sb.Append("\n要改用空闲的 " + suggestion + " 吗？\n");
+                sb.Append("是：换成 " + suggestion + "\n");
+                sb.Append("否：保留这个快捷键\n");
+                sb.Append("取消：恢复原来的快捷键");
+                DialogResult r = MessageBox.Show(sb.ToString(), "歪的魔幻轮盘", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                if (r == DialogResult.Cancel) return false;
+                if (r == DialogResult.Yes) comboBoxes[idx].Text = suggestion;
+                return true;
+            }
+            sb.Append("\n没有找到空闲的替代快捷键。\n是：仍然保留；否：恢复原来的快捷键");
+            if (MessageBox.Show(sb.ToString(), "歪的魔幻轮盘", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.No) return false;
+            return true;
+        }
+
+        void TryAutoFillLabelForRecording(TextBox target)
+        {
+            int idx = ComboIndex(target);
+            if (idx < 0) return;
+            if (labelBoxes[idx] == null || !string.IsNullOrEmpty(labelBoxes[idx].Text.Trim())) return;
+            ComboFunctionMatch match = FindComboFunction(target.Text);
+            if (match != null && !string.IsNullOrEmpty(match.Name)) labelBoxes[idx].Text = match.Name;
+        }
+
+        void FinishRecording()
+        {
+            if (recordingButton != null) recordingButton.Text = "录制";
+            recordingTarget = null;
+            recordingButton = null;
+            Focus();
+        }
+
+        string BuildCombo(KeyEventArgs e)
+        {
+            string s = "";
+            Keys mods = Control.ModifierKeys;
+            if ((mods & Keys.Control) != 0) s += "Ctrl+";
+            if ((mods & Keys.Alt) != 0) s += "Alt+";
+            if ((mods & Keys.Shift) != 0) s += "Shift+";
+            if ((Control.ModifierKeys & Keys.LWin) != 0 || (Control.ModifierKeys & Keys.RWin) != 0) s += "Win+";
+            int vk = (int)e.KeyCode;
+            if (vk == 0) return "";
+            return s + ComboParser.VkName(vk);
+        }
+
+        Profile BuildProfileFromUi()
+        {
+            Profile p = new Profile();
+            p.Name = nameBox.Text.Trim();
+            p.Hotkey = hotkeyBox.Text.Trim();
+            for (int i = 0; i < 8; i++)
+            {
+                p.Items[i].Label = labelBoxes[i].Text.Trim();
+                p.Items[i].Combo = comboBoxes[i].Text.Trim();
+            }
+            return p;
+        }
+
+        void PreviewCurrent()
+        {
+            Commit();
+            Profile p = BuildProfileFromUi();
+            app.PreviewProfile(p);
+        }
+
+        bool BuildConfig(out Config c)
+        {
+            return BuildConfig(out c, true);
+        }
+
+        bool BuildConfig(out Config c, bool commitFirst)
+        {
+            c = null;
+            if (commitFirst) Commit();
+            HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Profile p in working)
+            {
+                int m, v;
+                if (!ComboParser.Parse(p.Hotkey, out m, out v))
+                {
+                    MessageBox.Show("圆盘「" + (string.IsNullOrEmpty(p.Name) ? "(未命名)" : p.Name) + "」还没有录制热键。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
+                string sig = m + ":" + v;
+                if (used.Contains(sig))
+                {
+                    MessageBox.Show("热键「" + p.Hotkey + "」被多个圆盘占用了，请改一个。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
+                used.Add(sig);
+            }
+
+            c = new Config();
+            c.Apps = new List<string>();
+            foreach (object o in appList.Items) c.Apps.Add(o.ToString());
+            c.ToggleMode = modeCombo.SelectedIndex == 1;
+            int skinIndex = themeCombo.SelectedIndex;
+            if (skinIndex < 0) skinIndex = 0;
+            c.Skin = SkinManager.IdAt(skinIndex);
+            c.Font = SkinFonts.FontIdAt(fontCombo.SelectedIndex);
+            c.TutorialSeen = cfg.TutorialSeen;
+            c.LightTheme = !SkinManager.Get(c.Skin).IsDark;
+            c.ReleaseApply = true;
+            c.Radius = radiusBar.Value;
+            c.Opacity = opacityBar.Value / 100.0;
+            c.Profiles = new List<Profile>();
+            foreach (Profile p in working) c.Profiles.Add(p);
+            return true;
+        }
+
+        void SaveAndApply()
+        {
+            Config c;
+            if (!BuildConfig(out c)) return;
+            try { c.Save(jsonPath); }
+            catch (Exception ex)
+            {
+                MessageBox.Show("保存配置失败：" + ex.Message, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            app.ApplyConfig(c);
+            StartupMgr.Set(startupChk.Checked);
+            MessageBox.Show("已保存并生效。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        void SaveAndSyncCsp()
+        {
+            if (CspWorkspace.IsCspRunning())
+            {
+                MessageBox.Show("检测到 CLIP STUDIO PAINT 正在运行。\n请先在 CSP 里保存文件并关闭 CSP，然后再点「保存并同步到 CSP」。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            Config c;
+            if (!BuildConfig(out c)) return;
+            string msg;
+            if (!CspWorkspace.Sync(c, null, out msg))
+            {
+                MessageBox.Show(msg, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            try { c.Save(jsonPath); }
+            catch (Exception ex)
+            {
+                MessageBox.Show("已写入 CSP，但保存圆盘配置失败：" + ex.Message, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            app.ApplyConfig(c);
+            StartupMgr.Set(startupChk.Checked);
+            MessageBox.Show(msg, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        class AutoPlanItem
+        {
+            public Profile Profile;
+            public Item Item;
+            public string FunctionName;
+            public string Kind;
+            public string Command;
+            public string Type;
+            public string ToolUuid;
+            public string NewCombo;
+            public string NewKey;
+            public int NewMod;
+            public string NewLabel;
+            public bool Generate;
+        }
+
+        static bool MenuComboUsed(List<CspWorkspace.Row> rows, string key, int mod)
+        {
+            if (string.IsNullOrEmpty(key)) return true;
+            foreach (CspWorkspace.Row r in rows)
+            {
+                if (r.Mod != mod) continue;
+                if (string.IsNullOrEmpty(r.Key) || r.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase)) continue;
+                if (r.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        static bool ToolKeyUsed(List<CspWorkspace.Row> rows, List<CspWorkspace.ToolRow> tools, string key)
+        {
+            if (string.IsNullOrEmpty(key)) return true;
+            foreach (CspWorkspace.ToolRow t in tools)
+            {
+                if (!string.IsNullOrEmpty(t.Key) && !t.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase) && t.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            foreach (CspWorkspace.Row r in rows)
+            {
+                if (r.Mod != 0) continue;
+                if (!string.IsNullOrEmpty(r.Key) && !r.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase) && r.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        static CspWorkspace.Row FirstMenuShortcut(List<CspWorkspace.Row> rows, string command)
+        {
+            CspWorkspace.Row best = null;
+            foreach (CspWorkspace.Row r in rows)
+            {
+                if (!string.Equals(r.Command, command, StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.IsNullOrEmpty(r.Key) || r.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase)) continue;
+                if (best == null || r.Id < best.Id) best = r;
+            }
+            return best;
+        }
+
+        static CspWorkspace.ToolRow FindToolByUuid(List<CspWorkspace.ToolRow> rows, string uuid)
+        {
+            if (string.IsNullOrEmpty(uuid)) return null;
+            foreach (CspWorkspace.ToolRow r in rows)
+                if (r.Uuid.Equals(uuid, StringComparison.OrdinalIgnoreCase)) return r;
+            return null;
+        }
+
+        static string ToolKey(CspWorkspace.ToolRow r)
+        {
+            if (r == null || string.IsNullOrEmpty(r.Key) || r.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase)) return "";
+            return r.Key;
+        }
+
+        static CspFunction PickFunction(Dictionary<string, List<CspFunction>> map, string label)
+        {
+            string k = CspFunctionCatalog.Norm(label);
+            if (k.Length == 0 || !map.ContainsKey(k)) return null;
+            CspFunction first = null;
+            foreach (CspFunction f in map[k])
+            {
+                if (first == null) first = f;
+                else if (!string.Equals(first.Kind, f.Kind, StringComparison.OrdinalIgnoreCase) ||
+                         !string.Equals(first.Command, f.Command, StringComparison.OrdinalIgnoreCase) ||
+                         !string.Equals(first.ToolUuid, f.ToolUuid, StringComparison.OrdinalIgnoreCase))
+                    return null;
+            }
+            return first;
+        }
+
+        static string KnownFunctionName(List<CspFunction> funcs, string kind, string id)
+        {
+            bool tool = kind == "tool";
+            foreach (CspFunction f in funcs)
+            {
+                if (tool)
+                {
+                    if (f.Kind == "tool" && string.Equals(f.ToolUuid, id, StringComparison.OrdinalIgnoreCase)) return f.Name;
+                }
+                else
+                {
+                    if (f.Kind != "tool" && string.Equals(f.Command, id, StringComparison.OrdinalIgnoreCase)) return f.Name;
+                }
+            }
+            return null;
+        }
+
+        public List<CspFunction> BuildAllFunctions(out string err)
+        {
+            List<CspFunction> funcs = CspFunctionCatalog.Build(out err);
+            List<CspWorkspace.AutoAction> actions = CspWorkspace.ListAutoActions(null, out err);
+            foreach (CspWorkspace.AutoAction a in actions)
+            {
+                CspFunction f = new CspFunction();
+                f.Kind = "auto";
+                f.Name = a.Name;
+                f.Command = a.Uuid;
+                f.Type = "advancedcommand";
+                f.Aliases = new string[] { a.Name };
+                funcs.Add(f);
+            }
+            return funcs;
+        }
+
+        class ComboFunctionMatch
+        {
+            public string Name;
+            public string Kind;
+            public string Command;
+            public string Type;
+            public string ToolUuid;
+            public string Key;
+            public int Mod;
+        }
+
+        // Reverse lookup: which CSP menu command or tool uses this combo?
+        ComboFunctionMatch FindComboFunction(string combo)
+        {
+            if (string.IsNullOrEmpty(combo)) return null;
+            int m;
+            string key = CspWorkspace.KeyForCombo(combo, out m);
+            if (key == null) return null;
+            string file, wsName, err;
+            List<CspWorkspace.Row> rows = CspWorkspace.GetCurrentRows(null, out file, out wsName, out err);
+            List<CspWorkspace.ToolRow> tools = CspWorkspace.GetCurrentToolRows(null, out file, out wsName, out err);
+
+            CspWorkspace.Row matchedMenu = null;
+            bool menuAmbig = false;
+            foreach (CspWorkspace.Row r in rows)
+            {
+                if (r.Mod != m) continue;
+                if (string.IsNullOrEmpty(r.Key) || r.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!r.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) continue;
+                if (matchedMenu == null) matchedMenu = r;
+                else if (!(matchedMenu.Command == r.Command && matchedMenu.Type == r.Type)) { menuAmbig = true; break; }
+            }
+            CspWorkspace.ToolRow matchedTool = null;
+            bool toolAmbig = false;
+            if (m == 0)
+            {
+                foreach (CspWorkspace.ToolRow t in tools)
+                {
+                    if (string.IsNullOrEmpty(t.Key) || t.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!t.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (matchedTool == null) matchedTool = t;
+                    else if (!matchedTool.Uuid.Equals(t.Uuid, StringComparison.OrdinalIgnoreCase)) { toolAmbig = true; break; }
+                }
+            }
+            if (menuAmbig || toolAmbig) return null;
+            if ((matchedMenu == null) == (matchedTool == null)) return null;
+
+            ComboFunctionMatch cm = new ComboFunctionMatch();
+            cm.Key = key;
+            cm.Mod = m;
+            List<CspFunction> funcs = BuildAllFunctions(out err);
+            if (matchedMenu != null)
+            {
+                cm.Kind = "menu";
+                cm.Command = matchedMenu.Command;
+                cm.Type = matchedMenu.Type;
+                cm.Name = KnownFunctionName(funcs, "menu", matchedMenu.Command);
+            }
+            else
+            {
+                cm.Kind = "tool";
+                cm.ToolUuid = matchedTool.Uuid;
+                cm.Type = "tool";
+                cm.Name = KnownFunctionName(funcs, "tool", matchedTool.Uuid);
+            }
+            return cm;
+        }
+
+        static string CommandDisplayName(List<CspFunction> funcs, string command)
+        {
+            foreach (CspFunction f in funcs)
+                if (f.Kind != "tool" && string.Equals(f.Command, command, StringComparison.OrdinalIgnoreCase)) return f.Name;
+            return command;
+        }
+
+        static string ToolDisplayName(List<CspFunction> funcs, string uuid)
+        {
+            foreach (CspFunction f in funcs)
+                if (f.Kind == "tool" && string.Equals(f.ToolUuid, uuid, StringComparison.OrdinalIgnoreCase)) return f.Name;
+            return uuid;
+        }
+
+        void AutoCompleteSectorShortcuts()
+        {
+            Commit();
+            List<Profile> profiles = working;
+            string file, wsName, err;
+            List<CspWorkspace.Row> rows = CspWorkspace.GetCurrentRows(null, out file, out wsName, out err);
+            if (rows.Count == 0)
+            {
+                MessageBox.Show("读取 CSP 当前工作区失败：" + err, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            List<CspWorkspace.ToolRow> tools = CspWorkspace.GetCurrentToolRows(null, out file, out wsName, out err);
+
+            List<CspFunction> funcs = BuildAllFunctions(out err);
+            Dictionary<string, List<CspFunction>> aliasMap = new Dictionary<string, List<CspFunction>>();
+            foreach (CspFunction f in funcs)
+            {
+                if (f.Aliases == null) continue;
+                foreach (string a in f.Aliases)
+                {
+                    string k = CspFunctionCatalog.Norm(a);
+                    if (k.Length == 0) continue;
+                    List<CspFunction> l;
+                    if (!aliasMap.TryGetValue(k, out l)) { l = new List<CspFunction>(); aliasMap[k] = l; }
+                    l.Add(f);
+                }
+            }
+
+            HashSet<string> extraMenu = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> extraTool = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> plannedFunctions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<AutoPlanItem> plan = new List<AutoPlanItem>();
+            List<string> unmatched = new List<string>();
+            int unmatchedCount = 0;
+
+            foreach (Profile p in profiles)
+            {
+                if (p.Items == null) continue;
+                for (int i = 0; i < p.Items.Count; i++)
+                {
+                    Item it = p.Items[i];
+                    if (!string.IsNullOrEmpty(it.CspCommand)) continue;
+                    if (string.IsNullOrEmpty(it.Label) && string.IsNullOrEmpty(it.Combo)) continue;
+                    bool handled = false;
+
+                    // 1) Resolve the sector label to a CSP function (auto action, menu command or tool).
+                    if (!string.IsNullOrEmpty(it.Label))
+                    {
+                        CspFunction f = PickFunction(aliasMap, it.Label);
+                        if (f != null)
+                        {
+                            string funcSig = f.Kind + ":" + (f.Kind == "tool" ? f.ToolUuid : f.Command);
+                            CspWorkspace.Row menuRow = null;
+                            CspWorkspace.ToolRow toolRow = null;
+                            string currentKey = "";
+                            int currentMod = 0;
+                            string currentType = f.Type;
+                            if (f.Kind == "tool")
+                            {
+                                toolRow = FindToolByUuid(tools, f.ToolUuid);
+                                currentKey = ToolKey(toolRow);
+                                currentMod = 0;
+                            }
+                            else
+                            {
+                                menuRow = FirstMenuShortcut(rows, f.Command);
+                                if (menuRow != null) { currentKey = menuRow.Key; currentMod = menuRow.Mod; currentType = menuRow.Type; }
+                            }
+
+                            if (plannedFunctions.Contains(funcSig))
+                            {
+                                if (unmatchedCount < 30) unmatched.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区「" + it.Label + "」与前面的扇区是同一个功能，未重复处理");
+                                unmatchedCount++;
+                                handled = true;
+                            }
+                            else if (!string.IsNullOrEmpty(currentKey))
+                            {
+                                // Function already has a CSP shortcut: bind the wheel sector to it.
+                                AutoPlanItem pi = new AutoPlanItem();
+                                pi.Profile = p; pi.Item = it; pi.FunctionName = f.Name; pi.Kind = f.Kind;
+                                pi.Command = f.Command; pi.Type = f.Kind == "tool" ? "tool" : currentType; pi.ToolUuid = f.ToolUuid;
+                                pi.NewKey = currentKey; pi.NewMod = currentMod;
+                                pi.NewCombo = f.Kind == "tool" ? currentKey : CspWorkspace.ComboText(currentKey, currentMod);
+                                pi.Generate = false;
+                                plan.Add(pi);
+                                plannedFunctions.Add(funcSig);
+                                handled = true;
+                            }
+                            else
+                            {
+                                // Function has no CSP shortcut. Reuse the sector's own combo if it is free,
+                                // otherwise generate a new free one and write it into CSP.
+                                AutoPlanItem pi = new AutoPlanItem();
+                                pi.Profile = p; pi.Item = it; pi.FunctionName = f.Name; pi.Kind = f.Kind;
+                                pi.Command = f.Command; pi.Type = f.Kind == "tool" ? "tool" : currentType; pi.ToolUuid = f.ToolUuid;
+                                pi.Generate = true;
+                                bool ok = false;
+
+                                if (f.Kind == "tool")
+                                {
+                                    string k; int m;
+                                    k = CspWorkspace.KeyForCombo(it.Combo, out m);
+                                    if (!string.IsNullOrEmpty(it.Combo) && k != null && m == 0 && !ToolKeyUsed(rows, tools, k) && !extraTool.Contains(k))
+                                    {
+                                        pi.NewKey = k; pi.NewMod = 0; pi.NewCombo = k; ok = true;
+                                    }
+                                    if (!ok)
+                                    {
+                                        string nk;
+                                        if (CspWorkspace.FindFreeToolKey(profiles, extraTool, null, out nk)) { pi.NewKey = nk; pi.NewMod = 0; pi.NewCombo = nk; ok = true; }
+                                    }
+                                    if (ok) extraTool.Add(pi.NewKey);
+                                }
+                                else
+                                {
+                                    string k; int m;
+                                    k = CspWorkspace.KeyForCombo(it.Combo, out m);
+                                    if (!string.IsNullOrEmpty(it.Combo) && k != null && !MenuComboUsed(rows, k, m) && !extraMenu.Contains(k + "|" + m) && (m != 0 || !ToolKeyUsed(rows, tools, k)))
+                                    {
+                                        pi.NewKey = k; pi.NewMod = m; pi.NewCombo = CspWorkspace.ComboText(k, m); ok = true;
+                                    }
+                                    if (!ok)
+                                    {
+                                        string combo, nk; int nm;
+                                        if (CspWorkspace.FindFreeCombo(profiles, extraMenu, null, out combo, out nk, out nm))
+                                        {
+                                            pi.NewKey = nk; pi.NewMod = nm; pi.NewCombo = combo; ok = true;
+                                        }
+                                    }
+                                    if (ok) extraMenu.Add(pi.NewKey + "|" + pi.NewMod);
+                                }
+
+                                if (ok)
+                                {
+                                    plan.Add(pi);
+                                    plannedFunctions.Add(funcSig);
+                                    handled = true;
+                                }
+                                else
+                                {
+                                    if (unmatchedCount < 30) unmatched.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区「" + it.Label + "」找不到可用的空闲快捷键");
+                                    unmatchedCount++;
+                                    handled = true;
+                                }
+                            }
+                        }
+                    }
+
+                    // 2) The label was empty or did not resolve. If the sector already has a combo,
+                    //    reverse-lookup the CSP function that owns that shortcut, and fill in the name.
+                    if (!handled && !string.IsNullOrEmpty(it.Combo))
+                    {
+                        ComboFunctionMatch match = FindComboFunction(it.Combo);
+                        if (match != null)
+                        {
+                            string funcSig = match.Kind + ":" + (match.Kind == "tool" ? match.ToolUuid : match.Command);
+                            if (!plannedFunctions.Contains(funcSig))
+                            {
+                                AutoPlanItem pi = new AutoPlanItem();
+                                pi.Profile = p; pi.Item = it; pi.NewKey = match.Key; pi.NewMod = match.Mod; pi.NewCombo = it.Combo; pi.Generate = false;
+                                pi.Kind = match.Kind; pi.Command = match.Command; pi.Type = match.Type; pi.ToolUuid = match.ToolUuid;
+                                pi.FunctionName = string.IsNullOrEmpty(match.Name) ? (match.Kind == "tool" ? match.ToolUuid : match.Command) : match.Name;
+                                if (string.IsNullOrEmpty(it.Label) && !string.IsNullOrEmpty(match.Name)) pi.NewLabel = match.Name;
+                                plan.Add(pi);
+                                plannedFunctions.Add(funcSig);
+                                handled = true;
+                            }
+                        }
+                    }
+
+                    if (!handled)
+                    {
+                        if (unmatchedCount < 30)
+                            unmatched.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区「" + (string.IsNullOrEmpty(it.Label) ? "(无标签)" : it.Label) + "」");
+                        unmatchedCount++;
+                    }
+                }
+            }
+
+            StringBuilder sb = new StringBuilder();
+            if (plan.Count == 0)
+                sb.Append("没有可自动处理的扇区。");
+            else
+            {
+                sb.Append("计划自动处理 " + plan.Count + " 个扇区：\n");
+                foreach (AutoPlanItem pi in plan)
+                {
+                    sb.Append("· " + pi.Profile.Name + " / " + (string.IsNullOrEmpty(pi.Item.Label) ? "(无标签)" : pi.Item.Label) + " → " + pi.FunctionName);
+                    if (pi.Generate) sb.Append("（生成新快捷键 " + pi.NewCombo + "）");
+                    else sb.Append("（使用现有快捷键 " + pi.NewCombo + "）");
+                    sb.Append("\n");
+                }
+            }
+            if (unmatchedCount > 0)
+            {
+                sb.Append("\n未识别/未处理 " + unmatchedCount + " 个扇区（例如：");
+                sb.Append(string.Join("、", unmatched.GetRange(0, Math.Min(5, unmatched.Count)).ToArray()));
+                sb.Append("）。");
+            }
+
+            bool needWrite = false;
+            foreach (AutoPlanItem pi in plan) if (pi.Generate) { needWrite = true; break; }
+            if (needWrite && CspWorkspace.IsCspRunning())
+            {
+                MessageBox.Show(sb.ToString() + "\n\n其中有需要生成的新快捷键，但 CSP 正在运行。\n请先在 CSP 里保存文件并关闭 CSP，然后再点一次「自动补全快捷键」。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (plan.Count == 0)
+            {
+                MessageBox.Show(sb.ToString(), "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string confirm = sb.ToString() + "\n\n是否应用这些调整？";
+            if (needWrite) confirm += "\n\n请确认 CSP 已经保存并关闭；如果还开着，请先点「否」，关闭 CSP 后再点一次。";
+            if (MessageBox.Show(confirm, "歪的魔幻轮盘", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            if (needWrite)
+            {
+                string backupMsg;
+                if (!CspWorkspace.BackupNow(null, out backupMsg))
+                {
+                    MessageBox.Show("没有写入 CSP：创建备份失败，已取消本次生成快捷键。\n" + backupMsg, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+            }
+
+            int applied = 0;
+            int generated = 0;
+            List<string> errors = new List<string>();
+            foreach (AutoPlanItem pi in plan)
+            {
+                if (pi.Generate)
+                {
+                    string msg;
+                    if (pi.Kind == "tool")
+                    {
+                        if (!CspWorkspace.SetToolShortcut(pi.ToolUuid, pi.NewKey, null, false, out msg)) { errors.Add(pi.FunctionName + "：" + msg); continue; }
+                    }
+                    else
+                    {
+                        if (!CspWorkspace.SetCommandShortcut(pi.Command, pi.Type, pi.NewCombo, null, false, out msg)) { errors.Add(pi.FunctionName + "：" + msg); continue; }
+                    }
+                    generated++;
+                }
+                pi.Item.Combo = pi.NewCombo;
+                if (pi.Kind == "tool")
+                {
+                    pi.Item.CspCommand = pi.ToolUuid;
+                    pi.Item.CspType = "tool";
+                }
+                else
+                {
+                    pi.Item.CspCommand = pi.Command;
+                    pi.Item.CspType = pi.Type;
+                }
+                pi.Item.CspShortcut = pi.NewKey + "|" + pi.NewMod;
+                if (!string.IsNullOrEmpty(pi.NewLabel) && string.IsNullOrEmpty(pi.Item.Label)) pi.Item.Label = pi.NewLabel;
+                applied++;
+            }
+
+            if (applied > 0)
+            {
+                string saveErr;
+                if (!SaveWorkingConfig(out saveErr)) errors.Add("保存圆盘配置失败：" + saveErr);
+            }
+
+            StringBuilder done = new StringBuilder();
+            done.Append("已应用 " + applied + " 个扇区");
+            if (generated > 0) done.Append("，其中 " + generated + " 个写入了新的 CSP 快捷键");
+            done.Append("。");
+            if (applied > 0 && generated > 0) done.Append("\n请重新打开 CSP（或重新读取工作区）使新快捷键生效。");
+            if (errors.Count > 0) done.Append("\n\n有 " + errors.Count + " 项失败：\n· " + string.Join("\n· ", errors.ToArray()));
+            MessageBox.Show(done.ToString(), "歪的魔幻轮盘", MessageBoxButtons.OK, errors.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+        }
+
+        void OpenEmptySectorPicker(int idx)
+        {
+            if (loading) return;
+            Commit();
+            if (working.Count == 0 || current < 0 || current >= working.Count) return;
+            Item it = working[current].Items[idx];
+            if (!string.IsNullOrEmpty(it.Label) || !string.IsNullOrEmpty(it.Combo) || !string.IsNullOrEmpty(it.CspCommand)) return;
+            int keepProfile = current;
+            using (CspFunctionLibraryDialog d = new CspFunctionLibraryDialog(this, keepProfile, idx))
+            {
+                d.ShowDialog(this);
+            }
+            RestoreProfileAfterDialog(keepProfile);
+        }
+
+        void RestoreProfileAfterDialog(int keepProfile)
+        {
+            if (keepProfile < 0 || keepProfile >= working.Count) keepProfile = current;
+            if (keepProfile < 0 || keepProfile >= working.Count) return;
+            current = keepProfile;
+            RefreshProfileList();
+            LoadProfile(keepProfile);
+        }
+
+        void CheckShortcutConflicts()
+        {
+            Commit();
+            int count;
+            string report = CspConflictChecker.Check(working, out count);
+            MessageBox.Show(report, "快捷键冲突检查", MessageBoxButtons.OK,
+                count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+        }
+
+        public List<Profile> GetWorkingProfilesForDialog()
+        {
+            Commit();
+            return working;
+        }
+
+        public bool SaveWorkingConfig(out string error)
+        {
+            error = "";
+            Config c;
+            if (!BuildConfig(out c, false)) { error = "圆盘设置校验未通过"; return false; }
+            try { c.Save(jsonPath); }
+            catch (Exception ex) { error = ex.Message; return false; }
+            app.ApplyConfig(c);
+            StartupMgr.Set(startupChk.Checked);
+            return true;
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!app.Exiting)
+            {
+                e.Cancel = true;
+                Hide();
+                return;
+            }
+            base.OnFormClosing(e);
+        }
+    }
+
+    public class AutoActionDialog : Form
+    {
+        SettingsForm owner;
+        ListBox list;
+        CheckBox wheelChk;
+        Label info;
+
+        class Entry
+        {
+            public CspWorkspace.AutoAction Action;
+            public string Shortcut;
+            public string Wheel;
+            public override string ToString()
+            {
+                return Action.Name + "    快捷键: " + (string.IsNullOrEmpty(Shortcut) ? "未设置" : Shortcut) +
+                       (string.IsNullOrEmpty(Wheel) ? "" : "    圆盘: " + Wheel);
+            }
+        }
+
+        public AutoActionDialog(SettingsForm owner)
+        {
+            this.owner = owner;
+            Text = "自动动作快捷键";
+            ClientSize = new Size(760, 520);
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+
+            Label lbl = new Label();
+            lbl.Text = "选择自动动作（可多选），点下方按钮生成一个当前没被占用的快捷键：";
+            lbl.SetBounds(20, 12, 720, 22);
+            Controls.Add(lbl);
+
+            list = new ListBox();
+            list.SetBounds(20, 40, 720, 330);
+            list.SelectionMode = SelectionMode.MultiExtended;
+            list.HorizontalScrollbar = true;
+            list.IntegralHeight = false;
+            Controls.Add(list);
+
+            wheelChk = new CheckBox();
+            wheelChk.Text = "同时放到圆盘里第一个空的扇区";
+            wheelChk.Checked = true;
+            wheelChk.SetBounds(20, 380, 500, 24);
+            Controls.Add(wheelChk);
+
+            info = new Label();
+            info.SetBounds(20, 410, 720, 42);
+            info.ForeColor = Color.DimGray;
+            Controls.Add(info);
+
+            Button applyBtn = new Button();
+            applyBtn.Text = "生成空闲快捷键并应用";
+            applyBtn.SetBounds(20, 468, 200, 32);
+            applyBtn.Click += delegate { ApplySelected(); };
+            Controls.Add(applyBtn);
+
+            Button refreshBtn = new Button();
+            refreshBtn.Text = "刷新";
+            refreshBtn.SetBounds(230, 468, 80, 32);
+            refreshBtn.Click += delegate { ReloadList(); };
+            Controls.Add(refreshBtn);
+
+            Button closeBtn = new Button();
+            closeBtn.Text = "关闭";
+            closeBtn.SetBounds(660, 468, 80, 32);
+            closeBtn.Click += delegate { Close(); };
+            Controls.Add(closeBtn);
+
+            ReloadList();
+        }
+
+        void ReloadList()
+        {
+            list.Items.Clear();
+            string err;
+            List<CspWorkspace.AutoAction> acts = CspWorkspace.ListAutoActions(null, out err);
+            string file, wsName, err2;
+            List<CspWorkspace.Row> rows = CspWorkspace.GetCurrentRows(null, out file, out wsName, out err2);
+            Dictionary<string, string> shortcutMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (CspWorkspace.Row r in rows)
+            {
+                if (string.IsNullOrEmpty(r.Command)) continue;
+                if (string.IsNullOrEmpty(r.Key) || r.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!shortcutMap.ContainsKey(r.Command)) shortcutMap[r.Command] = CspWorkspace.ComboText(r.Key, r.Mod);
+            }
+            List<Profile> profiles = owner.GetWorkingProfilesForDialog();
+            List<Entry> entries = new List<Entry>();
+            foreach (CspWorkspace.AutoAction a in acts)
+            {
+                Entry e = new Entry();
+                e.Action = a;
+                string sc;
+                shortcutMap.TryGetValue(a.Uuid, out sc);
+                e.Shortcut = sc ?? "";
+                foreach (Profile p in profiles)
+                {
+                    foreach (Item it in p.Items)
+                    {
+                        if (it.CspCommand == a.Uuid) { e.Wheel = p.Name + " / " + it.Label; break; }
+                    }
+                    if (!string.IsNullOrEmpty(e.Wheel)) break;
+                }
+                entries.Add(e);
+            }
+            entries.Sort(delegate(Entry x, Entry y)
+            {
+                int a1 = string.IsNullOrEmpty(x.Shortcut) ? 0 : 1;
+                int a2 = string.IsNullOrEmpty(y.Shortcut) ? 0 : 1;
+                if (a1 != a2) return a1 - a2;
+                return string.Compare(x.Action.Name, y.Action.Name, StringComparison.CurrentCulture);
+            });
+            foreach (Entry e in entries) list.Items.Add(e);
+            info.Text = "CSP 工作区：" + wsName + "（" + file + "）\n共 " + acts.Count + " 个自动动作；未设置快捷键的排在最上面。";
+        }
+
+        void ApplySelected()
+        {
+            if (list.SelectedItems.Count == 0)
+            {
+                MessageBox.Show("请先在上面选中一个或多个自动动作。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (CspWorkspace.IsCspRunning())
+            {
+                MessageBox.Show("请先在 CSP 里保存文件并关闭 CSP，然后再点「生成空闲快捷键并应用」。\n（CSP 运行时写入的工作区可能被它退出时覆盖）", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            List<Profile> profiles = owner.GetWorkingProfilesForDialog();
+            HashSet<string> extra = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<string> lines = new List<string>();
+            int done = 0;
+            foreach (object o in list.SelectedItems)
+            {
+                Entry e = o as Entry;
+                if (e == null) continue;
+                string combo, key;
+                int mod;
+                if (!CspWorkspace.FindFreeCombo(profiles, extra, null, out combo, out key, out mod))
+                {
+                    lines.Add(e.Action.Name + "：没有找到空闲组合键");
+                    continue;
+                }
+                string msg;
+                if (!CspWorkspace.SetCommandShortcut(e.Action.Uuid, "advancedcommand", combo, null, out msg))
+                {
+                    lines.Add(e.Action.Name + "：" + msg);
+                    continue;
+                }
+                extra.Add(key.ToUpperInvariant() + "|" + mod);
+                bool inWheel = false;
+                foreach (Profile p in profiles)
+                {
+                    foreach (Item it in p.Items)
+                    {
+                        if (it.CspCommand == e.Action.Uuid)
+                        {
+                            it.Combo = combo;
+                            it.CspShortcut = key + "|" + mod;
+                            inWheel = true;
+                        }
+                    }
+                }
+                if (!inWheel && wheelChk.Checked)
+                {
+                    foreach (Profile p in profiles)
+                    {
+                        foreach (Item it in p.Items)
+                        {
+                            if (string.IsNullOrEmpty(it.Label) && string.IsNullOrEmpty(it.Combo))
+                            {
+                                it.Label = e.Action.Name;
+                                it.Combo = combo;
+                                it.CspCommand = e.Action.Uuid;
+                                it.CspType = "advancedcommand";
+                                it.CspShortcut = key + "|" + mod;
+                                inWheel = true;
+                                break;
+                            }
+                        }
+                        if (inWheel) break;
+                    }
+                }
+                lines.Add(e.Action.Name + " → " + combo + (inWheel ? "（已放进圆盘）" : "（只写入 CSP）"));
+                done++;
+            }
+            if (done > 0)
+            {
+                string err;
+                if (!owner.SaveWorkingConfig(out err)) lines.Add("保存圆盘设置失败：" + err);
+            }
+            MessageBox.Show("已处理 " + done + " 个自动动作：\n" + string.Join("\n", lines.ToArray()) + "\n\n请重新打开 CSP（或重新读取工作区）后生效。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            ReloadList();
+        }
+    }
+
+    public class TrayApp : ApplicationContext
+    {
+        Config cfg;
+        RadialForm form;
+        SettingsForm settings;
+        List<HotkeyWindow> hks = new List<HotkeyWindow>();
+        System.Windows.Forms.Timer poll;
+        NotifyIcon tray;
+        bool exiting;
+        int active = -1;
+        bool hotkeyActive;
+        int activeMods, activeVk, pressTick;
+        KeyRingHook ringHook = new KeyRingHook();
+        string jsonPath, iniPath;
+
+        public bool Exiting { get { return exiting; } }
+        public Config CurrentConfig { get { return cfg; } }
+
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+
+        string ForegroundApp()
+        {
+            try
+            {
+                uint fpid;
+                GetWindowThreadProcessId(GetForegroundWindow(), out fpid);
+                using (Process p = Process.GetProcessById((int)fpid))
+                    return p.ProcessName;
+            }
+            catch { return ""; }
+        }
+
+        public TrayApp(bool openSettings, EventWaitHandle showEvent)
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            jsonPath = Path.Combine(dir, "PenRadial.json");
+            iniPath = Path.Combine(dir, "PenRadial.ini");
+            cfg = Config.Load(jsonPath, iniPath);
+
+            ringHook.OnDirection = delegate(int idx) { HandleRingKey(idx); };
+            form = new RadialForm(cfg);
+            BuildTray();
+            RebuildHotkeys();
+
+            settings = new SettingsForm(this, cfg, jsonPath, iniPath);
+            IntPtr unused = settings.Handle;
+
+            poll = new System.Windows.Forms.Timer();
+            poll.Interval = 25;
+            poll.Tick += OnPoll;
+            poll.Start();
+
+            if (showEvent != null)
+            {
+                Thread waiter = new Thread(delegate()
+                {
+                    while (true)
+                    {
+                        try { if (!showEvent.WaitOne(1000)) continue; }
+                        catch { return; }
+                        try { settings.BeginInvoke((MethodInvoker)delegate { ShowSettings(); }); }
+                        catch { }
+                    }
+                });
+                waiter.IsBackground = true;
+                waiter.Start();
+            }
+
+            if (openSettings) ShowSettings();
+        }
+
+        public void ShowSettings()
+        {
+            settings.ReloadFromConfig();
+            if (!settings.Visible) settings.Show();
+            if (settings.WindowState == FormWindowState.Minimized) settings.WindowState = FormWindowState.Normal;
+            settings.Activate();
+            settings.MaybeShowFirstRunTutorial();
+        }
+
+        public void PreviewProfile(Profile p)
+        {
+            form.SetProfile(p);
+            form.ShowAt(Cursor.Position);
+        }
+
+        public void ShowRadialNow()
+        {
+            if (cfg.Profiles.Count == 0) return;
+            form.SetProfile(cfg.Profiles[0]);
+            form.ShowAt(Cursor.Position);
+        }
+
+        void BuildTray()
+        {
+            tray = new NotifyIcon();
+            tray.Icon = SystemIcons.Application;
+            tray.Text = "歪的魔幻轮盘";
+            tray.Visible = true;
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Items.Add("设置…", null, delegate { ShowSettings(); });
+            menu.Items.Add("在光标处显示", null, delegate { ShowRadialNow(); });
+            menu.Items.Add("重新载入配置", null, delegate { ReloadFromDisk(); });
+            menu.Items.Add("打开配置文件夹", null, delegate { try { Process.Start("explorer.exe", "/select,\"" + jsonPath + "\""); } catch { } });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("退出", null, delegate { ExitApp(); });
+            tray.ContextMenuStrip = menu;
+            tray.DoubleClick += delegate { ShowRadialNow(); };
+        }
+
+        void ReloadFromDisk()
+        {
+            ApplyConfig(Config.Load(jsonPath, iniPath));
+        }
+
+        public void ApplyConfig(Config c)
+        {
+            cfg = c;
+            RebuildHotkeys();
+            form.UpdateConfig(cfg);
+            if (settings != null) settings.ReloadFromConfig();
+        }
+
+        void RebuildHotkeys()
+        {
+            foreach (HotkeyWindow h in hks) { try { h.DisposeHotkey(); } catch { } }
+            hks.Clear();
+            List<string> failed = new List<string>();
+            for (int i = 0; i < cfg.Profiles.Count; i++)
+            {
+                Profile p = cfg.Profiles[i];
+                int m, v;
+                if (!ComboParser.Parse(p.Hotkey, out m, out v)) continue;
+                int idx = i;
+                 HotkeyWindow hk = new HotkeyWindow(i + 1, m, v);
+                hk.Pressed += delegate { OnHotkey(idx, m, v); };
+                hks.Add(hk);
+                if (!hk.Ok) failed.Add(p.Hotkey);
+                if (v == 0xC0)
+                {
+                    int alias = -1;
+                    if (m == 0) alias = 4;
+                    else if (m == 4) alias = 0;
+                    if (alias >= 0)
+                    {
+                        HotkeyWindow hk2 = new HotkeyWindow(1000 + i, alias, 0xC0);
+                        hk2.Pressed += delegate { OnHotkey(idx, alias, 0xC0); };
+                        hks.Add(hk2);
+                    }
+                }
+            }
+            if (failed.Count > 0 && tray != null)
+            {
+                tray.ShowBalloonTip(4000, "歪的魔幻轮盘", "热键注册失败（可能被其他软件占用）：" + string.Join("、", failed.ToArray()), ToolTipIcon.Warning);
+            }
+        }
+
+        void OnHotkey(int i, int mods, int vk)
+        {
+            if (cfg.Profiles.Count == 0) return;
+            if (cfg.Apps.Count > 0)
+            {
+                string fg = ForegroundApp();
+                bool allowed = string.Equals(fg, Process.GetCurrentProcess().ProcessName, StringComparison.OrdinalIgnoreCase);
+                if (!allowed)
+                {
+                    foreach (string a in cfg.Apps)
+                    {
+                        string an = a.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? a.Substring(0, a.Length - 4) : a;
+                        if (an.Equals(fg, StringComparison.OrdinalIgnoreCase)) { allowed = true; break; }
+                    }
+                }
+                if (!allowed)
+                {
+                    // RegisterHotKey already consumed the key. Replay it so typing
+                    // in non-whitelisted apps is not broken by a wheel hotkey.
+                    ReplayHotkey(mods, vk);
+                    return;
+                }
+            }
+            if (hotkeyActive) return;
+            hotkeyActive = true;
+            if (form.Visible)
+            {
+                if (active == i && cfg.ToggleMode) { form.HideMenu(); active = -1; return; }
+                if (active == i) return;
+                form.HideMenu();
+            }
+            active = i;
+            activeMods = mods;
+            activeVk = vk;
+            pressTick = Environment.TickCount;
+            form.SetProfile(cfg.Profiles[i]);
+            form.ShowAt(Cursor.Position);
+            EnsureRingHook(true);
+        }
+
+        void HandleRingKey(int idx)
+        {
+            try
+            {
+                form.BeginInvoke((MethodInvoker)delegate { ExecuteSectorIndex(idx); });
+            }
+            catch { }
+        }
+
+        void ExecuteSectorIndex(int idx)
+        {
+            Logger.Write("ring key idx=" + idx + " active=" + active + " visible=" + form.Visible);
+            if (active < 0 || active >= cfg.Profiles.Count) return;
+            if (!form.Visible) return;
+            form.ExecuteSector(idx);
+            EnsureRingHook(false);
+        }
+
+        void EnsureRingHook(bool on)
+        {
+            if (on)
+            {
+                if (!ringHook.Installed) ringHook.Install();
+            }
+            else
+            {
+                if (ringHook.Installed) ringHook.Uninstall();
+            }
+        }
+
+        bool Down(int vk) { return (HotkeyWindow.GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+        bool HotkeyDown()
+        {
+            if (active < 0 || activeVk == 0) return false;
+            if ((activeMods & 2) != 0 && !Down(0x11)) return false;
+            if ((activeMods & 1) != 0 && !Down(0x12)) return false;
+            if ((activeMods & 4) != 0 && !Down(0x10)) return false;
+            if ((activeMods & 8) != 0 && !Down(0x5B)) return false;
+            if (!Down(activeVk)) return false;
+            return true;
+        }
+
+        void OnPoll(object sender, EventArgs e)
+        {
+            EnsureRingHook(form.Visible);
+            bool down = HotkeyDown();
+            if (hotkeyActive && !down)
+            {
+                hotkeyActive = false;
+                if (cfg.ToggleMode) return;
+                if (form.Visible)
+                {
+                    if (form.ActiveIndex >= 0)
+                    {
+                        form.ExecuteActive();
+                    }
+                    else
+                    {
+                        int elapsed = unchecked(Environment.TickCount - pressTick);
+                        form.HideMenu();
+                        if (elapsed >= 0 && elapsed < 200)
+                        {
+                            ReplayHotkey(activeMods, activeVk);
+                        }
+                    }
+                }
+                return;
+            }
+            if (!form.Visible) return;
+            form.UpdateActiveFromCursor();
+            if (Down(0x1B)) form.HideMenu();
+        }
+
+        void ReplayHotkey(int mods, int vk)
+        {
+            if (vk == 0) return;
+            EnsureRingHook(false);
+            Logger.Write("replay hotkey mods=" + mods + " vk=" + vk);
+            foreach (HotkeyWindow h in hks) { try { h.DisposeHotkey(); } catch { } }
+            hks.Clear();
+            try
+            {
+                KeySender.SendRespectHeld(mods, vk);
+            }
+            finally
+            {
+                RebuildHotkeys();
+            }
+        }
+
+        public void ExitApp()
+        {
+            exiting = true;
+            try { poll.Stop(); } catch { }
+            try { ringHook.Uninstall(); } catch { }
+            foreach (HotkeyWindow h in hks) { try { h.DisposeHotkey(); } catch { } }
+            try { form.HideMenu(); form.Dispose(); } catch { }
+            try { settings.Dispose(); } catch { }
+            if (tray != null) { tray.Visible = false; tray.Dispose(); }
+            ExitThread();
+        }
+    }
+
+    static class Program
+    {
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            bool trayMode = false;
+            foreach (string a in args)
+            {
+                if (string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)) trayMode = true;
+            }
+
+            bool createdNew;
+            Mutex mutex = new Mutex(true, "WaijiangMagicWheel_SingleInstance", out createdNew);
+            if (!createdNew)
+            {
+                try
+                {
+                    EventWaitHandle ev;
+                    if (EventWaitHandle.TryOpenExisting("WaijiangMagicWheel_ShowEvent", out ev)) ev.Set();
+                }
+                catch { }
+                GC.KeepAlive(mutex);
+                return;
+            }
+
+            EventWaitHandle showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "WaijiangMagicWheel_ShowEvent");
+
+            try { SetProcessDPIAware(); } catch { }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            SkinFonts.Initialize();
+            TutorialService.Initialize();
+            try
+            {
+                Application.Run(new TrayApp(!trayMode, showEvent));
+            }
+            finally
+            {
+                SkinFonts.Shutdown();
+                GC.KeepAlive(mutex);
+            }
+        }
+    }
+}

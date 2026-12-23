@@ -1,0 +1,16 @@
+歪的魔幻轮盘.exe
+使用说明.txt
+fonts\NotoSansSC-Regular.ttf
+fonts\NotoSansSC-Bold.ttf
+fonts\NotoSerifSC-Regular.ttf
+fonts\NotoSerifSC-Bold.ttf
+fonts\LXGWWenKai-Regular.ttf
+fonts\OFL-NotoSansSC.txt
+fonts\OFL-NotoSerifSC.txt
+fonts\OFL-LXGWWenKai.txt
+fonts\FONTS.md
+skins\header-light.png
+skins\header-dark.png
+skins\header-sketch.png
+skins\header-gold.png
+skins\CREDITS.txt
