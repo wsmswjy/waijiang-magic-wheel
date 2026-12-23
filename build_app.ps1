@@ -21,6 +21,7 @@ New-Item -ItemType Directory (Join-Path $OutputDir "skins") -Force | Out-Null
 Copy-Item (Join-Path $root "fonts\*") (Join-Path $OutputDir "fonts") -Recurse -Force
 Copy-Item (Join-Path $root "skins\*") (Join-Path $OutputDir "skins") -Recurse -Force
 Copy-Item (Join-Path $root "docs\使用说明.txt") (Join-Path $OutputDir "使用说明.txt") -Force
+Copy-Item (Join-Path $root "LICENSE") (Join-Path $OutputDir "LICENSE") -Force
 
 $outExe = Join-Path $OutputDir "歪的魔幻轮盘.exe"
 $sources = @((Join-Path $root "PenRadial.cs"))

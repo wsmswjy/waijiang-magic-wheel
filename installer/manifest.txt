@@ -1,5 +1,6 @@
 歪的魔幻轮盘.exe
 使用说明.txt
+LICENSE
 fonts\NotoSansSC-Regular.ttf
 fonts\NotoSansSC-Bold.ttf
 fonts\NotoSerifSC-Regular.ttf

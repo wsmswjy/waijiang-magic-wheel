@@ -8,12 +8,12 @@ New-Item -ItemType Directory $artifacts -Force | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "build_app.ps1 failed" }
 
 # 2. Build the single-file installer from the dist tree.
-$installerOut = Join-Path $artifacts "歪的魔幻轮盘-安装版.exe"
+$installerOut = Join-Path $artifacts "WaijiangMagicWheel-Setup.exe"
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "installer\build_installer.ps1") -Output $installerOut
 if ($LASTEXITCODE -ne 0) { throw "build_installer.ps1 failed" }
 
 # 3. Build the portable package.
-$zip = Join-Path $artifacts "歪的魔幻轮盘-便携版.zip"
+$zip = Join-Path $artifacts "WaijiangMagicWheel-Portable.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $root "dist\PenRadial\*") -DestinationPath $zip -CompressionLevel Optimal
 

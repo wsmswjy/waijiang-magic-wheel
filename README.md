@@ -4,12 +4,12 @@
 
 Windows 上的圆盘快捷键工具，和 CLIP STUDIO PAINT 的快捷键工作区联动。项目前身叫 PenRadial。
 
-[下载最新版](../../releases/latest)
+## 下载
 
-## 安装
+- **安装版**：[WaijiangMagicWheel-Setup.exe](https://github.com/wsmswjy/waijiang-magic-wheel/releases/latest/download/WaijiangMagicWheel-Setup.exe)
+- **便携版**：[WaijiangMagicWheel-Portable.zip](https://github.com/wsmswjy/waijiang-magic-wheel/releases/latest/download/WaijiangMagicWheel-Portable.zip)
 
-- **推荐**：下载 `歪的魔幻轮盘-安装版.exe`，双击安装。安装器会自动寻找旧版目录并保留旧设置。
-- 也可以下载 `歪的魔幻轮盘-便携版.zip`，解压后运行 `歪的魔幻轮盘.exe`。
+安装器会自动寻找旧版目录并保留旧设置。便携版解压后运行 `歪的魔幻轮盘.exe`。
 - 需要 Windows 10 / 11。程序是 .NET Framework 4.0 的 C# 程序，安装包没有代码签名；SmartScreen 提示时选择「更多信息 → 仍要运行」。
 - CLIP STUDIO PAINT 是 CELSYS 的软件，本项目不包含它，也不修改它的安装文件。
 
@@ -51,8 +51,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build_release.ps1
 
 生成到 `artifacts\`：
 
-- `歪的魔幻轮盘-安装版.exe`
-- `歪的魔幻轮盘-便携版.zip`
+- `WaijiangMagicWheel-Setup.exe`
+- `WaijiangMagicWheel-Portable.zip`
 - `SHA256SUMS.txt`
 
 只编译 app 可以运行 `build_app.ps1`，输出在 `dist\PenRadial\`。
