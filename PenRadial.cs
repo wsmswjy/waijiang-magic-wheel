@@ -391,6 +391,10 @@ namespace PenRadial
         HookProc proc;
         IntPtr hook;
         public Action<int> OnDirection;
+        // 当前圆盘是用这个键唤出的。若它恰好也是八个方向键之一（例如 Q），
+        // 它只负责开关圆盘，不能再被方向钩子吞掉，否则按键松开时异步键态
+        // 会残留为“按下”，导致圆盘不自动收起、其他圆盘热键也被挡住。
+        public int HotkeyVk;
 
         public bool Installed { get { return hook != IntPtr.Zero; } }
 
@@ -421,6 +425,8 @@ namespace PenRadial
                         for (int i = 0; i < Keys.Length; i++) { if (Keys[i] == (int)k.vkCode) { idx = i; break; } }
                         if (idx >= 0)
                         {
+                            if (HotkeyVk != 0 && (int)k.vkCode == HotkeyVk)
+                                return CallNextHookEx(hook, nCode, wParam, lParam);
                             bool ctrl = (HotkeyWindow.GetAsyncKeyState(0x11) & 0x8000) != 0;
                             bool alt = (HotkeyWindow.GetAsyncKeyState(0x12) & 0x8000) != 0;
                             bool win = (HotkeyWindow.GetAsyncKeyState(0x5B) & 0x8000) != 0 || (HotkeyWindow.GetAsyncKeyState(0x5C) & 0x8000) != 0;
@@ -430,8 +436,10 @@ namespace PenRadial
                                 {
                                     Action<int> h = OnDirection;
                                     if (h != null) h(idx);
+                                    return (IntPtr)1;
                                 }
-                                return (IntPtr)1;
+                                // 不吞掉方向键的松开事件，否则 GetAsyncKeyState 会一直
+                                // 报告按键处于按下状态，圆盘热键的状态轮询会卡住。
                             }
                         }
                     }
@@ -797,6 +805,11 @@ namespace PenRadial
 
         static List<Row> ReadRows(string path, out string err)
         {
+            return ReadRows(path, out err, "workspaceshortcutmenu");
+        }
+
+        static List<Row> ReadRows(string path, out string err, string table)
+        {
             err = "";
             List<Row> list = new List<Row>();
             IntPtr db;
@@ -804,7 +817,7 @@ namespace PenRadial
             try
             {
                 IntPtr st;
-                if (sqlite3_prepare_v2(db, Z("select _PW_ID, menucommandtype, menucommand, shortcut, modifier from workspaceshortcutmenu"), -1, out st, IntPtr.Zero) != 0)
+                if (sqlite3_prepare_v2(db, Z("select _PW_ID, menucommandtype, menucommand, shortcut, modifier from " + table), -1, out st, IntPtr.Zero) != 0)
                 {
                     err = Err(db);
                     return list;
@@ -856,6 +869,93 @@ namespace PenRadial
                 finally { sqlite3_finalize(st); }
             }
             finally { sqlite3_close(db); }
+            return list;
+        }
+
+        // CSP 工具面板（default.tgm）当前的一级工具组，按面板顺序读取。
+        // 手动刷新时会重新执行；在 CSP 里新增工具组后不需要重开圆盘。
+        public static List<CspFunction> GetPaletteTools(out string err)
+        {
+            err = "";
+            List<CspFunction> list = new List<CspFunction>();
+            try
+            {
+                string toolDir = Path.Combine(Path.GetDirectoryName(WorkSpaceDir), "Tool");
+                string palettePath = Path.Combine(toolDir, "default.tgm");
+                string toolsPath = Path.Combine(toolDir, "EditImageTool.todb");
+                if (!File.Exists(palettePath))
+                {
+                    err = "找不到 CSP 工具面板文件（default.tgm），仍显示内置工具。";
+                    return list;
+                }
+
+                Dictionary<string, string> names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (File.Exists(toolsPath))
+                {
+                    IntPtr toolDb;
+                    if (sqlite3_open_v2(Z(toolsPath), out toolDb, 1, IntPtr.Zero) == 0)
+                    {
+                        try
+                        {
+                            IntPtr st;
+                            if (sqlite3_prepare_v2(toolDb, Z("select upper(hex(NodeUuid)), NodeName from Node"), -1, out st, IntPtr.Zero) == 0)
+                            {
+                                try
+                                {
+                                    while (sqlite3_step(st) == 100)
+                                    {
+                                        string uuid = Text(st, 0).ToUpperInvariant();
+                                        string name = Text(st, 1);
+                                        if (uuid.Length > 0 && name.Length > 0 && !names.ContainsKey(uuid))
+                                            names[uuid] = name;
+                                    }
+                                }
+                                finally { sqlite3_finalize(st); }
+                            }
+                        }
+                        finally { sqlite3_close(toolDb); }
+                    }
+                }
+
+                IntPtr db;
+                if (sqlite3_open_v2(Z(palettePath), out db, 1, IntPtr.Zero) != 0)
+                {
+                    err = "打不开 CSP 工具面板文件（default.tgm），仍显示内置工具。";
+                    return list;
+                }
+                try
+                {
+                    IntPtr st;
+                    if (sqlite3_prepare_v2(db, Z("select upper(hex(toolgroupvariantnodeuuid)) from toolgroup order by _PW_ID"), -1, out st, IntPtr.Zero) != 0)
+                    {
+                        err = "读取 CSP 工具面板失败：" + Err(db);
+                        return list;
+                    }
+                    try
+                    {
+                        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        while (sqlite3_step(st) == 100)
+                        {
+                            string uuid = Text(st, 0).ToUpperInvariant();
+                            if (uuid.Length != 32 || !seen.Add(uuid)) continue;
+                            string name;
+                            if (!names.TryGetValue(uuid, out name) || string.IsNullOrEmpty(name))
+                                name = "工具 " + uuid.Substring(0, 8);
+                            CspFunction f = new CspFunction();
+                            f.Kind = "tool";
+                            f.ToolUuid = uuid;
+                            f.Name = name;
+                            f.Category = "工具";
+                            f.Aliases = new string[] { name, uuid, uuid.Substring(0, 8) };
+                            list.Add(f);
+                        }
+                    }
+                    finally { sqlite3_finalize(st); }
+                }
+                finally { sqlite3_close(db); }
+                if (list.Count == 0) err = "CSP 工具面板里没有可读取的工具组。";
+            }
+            catch (Exception ex) { err = "读取 CSP 工具面板失败：" + ex.Message; }
             return list;
         }
 
@@ -954,14 +1054,17 @@ namespace PenRadial
                 message = "找不到 CSP 工作区文件：" + main;
                 return false;
             }
+            // CSP 把当前会话的改动保存在 Modified 副本里；主文件可能是较早的
+            // 已登记版本。读取时优先用 Modified，否则刚新增的工具/快捷键会漏掉。
+            string statePath = CurrentWorkspacePath(workDir, file);
             string err;
-            List<Row> rows = ReadRows(main, out err);
+            List<Row> rows = ReadRows(statePath, out err);
             if (rows.Count == 0)
             {
                 message = "读取 CSP 工作区失败：" + err;
                 return false;
             }
-            List<ToolRow> toolRows = ReadToolRows(main, out err);
+            List<ToolRow> toolRows = ReadToolRows(statePath, out err);
 
             int bound = 0, updated = 0, skipped = 0;
             List<string> notes = new List<string>();
@@ -1137,6 +1240,9 @@ namespace PenRadial
                     File.Copy(main, Path.Combine(bdir, Path.GetFileName(main) + "." + ts + ".bak"), true);
                     string modBak = Path.Combine(workDir, "Modified", file);
                     if (File.Exists(modBak)) File.Copy(modBak, Path.Combine(bdir, "Modified_" + Path.GetFileName(modBak) + "." + ts + ".bak"), true);
+                    string activeBak = ActiveShortcutPathFor(workDir);
+                    if (!string.IsNullOrEmpty(activeBak) && File.Exists(activeBak))
+                        File.Copy(activeBak, Path.Combine(bdir, "default.khc." + ts + ".bak"), true);
                 }
                 catch { }
 
@@ -1171,6 +1277,22 @@ namespace PenRadial
                         return false;
                     }
                 }
+                // CSP 启动读取的当前快捷键文件也要同步写，否则只写工作区时
+                // 还得在 CSP 里手动“重新读取工作区”才会生效。
+                string activePath = ActiveShortcutPathFor(workDir);
+                if (targets.Count > 0 && !string.IsNullOrEmpty(activePath) && File.Exists(activePath))
+                {
+                    for (int i = 0; i < targets.Count; i++)
+                    {
+                        string eActive;
+                        Row t = targets[i];
+                        if (!ApplySetOneFile(activePath, t.Command, t.Type, newKeys[i], newMods[i], out eActive, "shortcutmenu"))
+                        {
+                            message = "工作区已写入，但当前快捷键文件 default.khc 写入失败：" + eActive;
+                            return false;
+                        }
+                    }
+                }
                 for (int i = 0; i < changedItems.Count; i++) changedItems[i].CspShortcut = newKeys[i] + "|" + newMods[i];
                 for (int i = 0; i < changedToolItems.Count; i++) changedToolItems[i].CspShortcut = toolChangeKeys[i] + "|0";
             }
@@ -1183,7 +1305,7 @@ namespace PenRadial
             if (bound > 0) sb.Append("\n自动绑定扇区：" + bound + " 个。");
             if (skipped > 0) sb.Append("\n无需处理/跳过：" + skipped + " 个（纯按键扇区、或未找到对应 CSP 命令）。");
             foreach (string n in notes) sb.Append("\n· " + n);
-            sb.Append("\n\n请重新打开 CSP（或重新读取工作区）使新快捷键生效。");
+            sb.Append("\n\n已同时写入 CSP 当前快捷键文件，重新打开 CSP 即可生效（如没出现再在 CSP 里重新读取当前工作区）。");
             message = sb.ToString();
             return true;
         }
@@ -1273,7 +1395,7 @@ namespace PenRadial
             err = "";
             string dir = ResolveDir(workDir);
             if (!GetCurrent(dir, out file, out name)) { err = "找不到 CSP 当前工作区"; return new List<Row>(); }
-            return ReadRows(Path.Combine(dir, file), out err);
+            return ReadRows(CurrentWorkspacePath(dir, file), out err);
         }
 
         public static List<ToolRow> GetCurrentToolRows(string workDir, out string file, out string name, out string err)
@@ -1281,7 +1403,13 @@ namespace PenRadial
             err = "";
             string dir = ResolveDir(workDir);
             if (!GetCurrent(dir, out file, out name)) { err = "找不到 CSP 当前工作区"; return new List<ToolRow>(); }
-            return ReadToolRows(Path.Combine(dir, file), out err);
+            return ReadToolRows(CurrentWorkspacePath(dir, file), out err);
+        }
+
+        static string CurrentWorkspacePath(string dir, string file)
+        {
+            string modified = Path.Combine(dir, "Modified", file);
+            return File.Exists(modified) ? modified : Path.Combine(dir, file);
         }
 
         public static string ComboText(string key, int mod)
@@ -1356,8 +1484,15 @@ namespace PenRadial
             return false;
         }
 
-        // Tool shortcuts are single keys. Find a free one that is not used by any
-        // menu/tool shortcut, wheel hotkey or sector, and not one of the ring keys.
+        // CSP 的工具快捷键只能是单键。自动挑键时只考虑字母键盘右半边：
+        // Y U I O P / H J K L / N M，避免左半边单键容易误触。
+        // 这些键都被占用时返回 false，不回退到左半边或数字。
+        public static bool IsRightHandToolKey(string key)
+        {
+            if (string.IsNullOrEmpty(key) || key.Length != 1) return false;
+            return "YUIOPHJKLNM".IndexOf(char.ToUpperInvariant(key[0])) >= 0;
+        }
+
         public static bool FindFreeToolKey(List<Profile> profiles, HashSet<string> extraUsed, string workDir, out string key)
         {
             key = null;
@@ -1392,24 +1527,134 @@ namespace PenRadial
                 }
             }
             if (extraUsed != null) foreach (string s in extraUsed) used.Add(s.ToUpperInvariant());
-            const string ring = "QWEADZXC";
-            string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            string letters = "YUIOPHJKLNM";
             for (int i = 0; i < letters.Length; i++)
             {
                 string cand = letters[i].ToString();
-                if (ring.IndexOf(letters[i]) >= 0) continue;
-                if (used.Contains(cand)) continue;
-                key = cand;
-                return true;
-            }
-            for (char c = '0'; c <= '9'; c++)
-            {
-                string cand = c.ToString();
                 if (used.Contains(cand)) continue;
                 key = cand;
                 return true;
             }
             return false;
+        }
+
+        public class ToolKeyChoice
+        {
+            public string Key;
+            public List<string> OwnerUuids = new List<string>();
+            public List<string> OwnerNames = new List<string>();
+            public bool IsFree { get { return OwnerUuids.Count == 0; } }
+            public string OwnerText { get { return string.Join("、", OwnerNames.ToArray()); } }
+        }
+
+        // 右侧单键自动挑键：先用完全空闲的；都被占用时，返回占用这个键的
+        // CSP 工具（圆盘正在用的键不算，不能和圆盘抢）。调用方负责在替换前确认。
+        public static ToolKeyChoice FindRightHandToolKeyChoice(List<Profile> profiles, HashSet<string> extraUsed, string workDir, out string err)
+        {
+            err = "";
+            string file, name, rowErr;
+            List<ToolRow> tools = GetCurrentToolRows(workDir, out file, out name, out err);
+            if (tools.Count == 0 && !string.IsNullOrEmpty(err)) return null;
+            List<Row> rows = GetCurrentRows(workDir, out file, out name, out rowErr);
+            if (rows.Count == 0 && !string.IsNullOrEmpty(rowErr)) { err = rowErr; return null; }
+
+            HashSet<string> blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (extraUsed != null) foreach (string s in extraUsed) blocked.Add(s.ToUpperInvariant());
+            if (profiles != null)
+            {
+                foreach (Profile p in profiles)
+                {
+                    string k; int m;
+                    k = KeyForCombo(p.Hotkey, out m);
+                    if (k != null && m == 0) blocked.Add(k.ToUpperInvariant());
+                    if (p.Items == null) continue;
+                    foreach (Item it in p.Items)
+                    {
+                        if (string.IsNullOrEmpty(it.Combo)) continue;
+                        k = KeyForCombo(it.Combo, out m);
+                        if (k != null && m == 0) blocked.Add(k.ToUpperInvariant());
+                    }
+                }
+            }
+
+            // 无修饰键的菜单快捷键也占着这个键；这里不抢菜单命令，只考虑工具快捷键的冲突。
+            HashSet<string> menuSingle = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Row r in rows)
+            {
+                if (r.Mod == 0 && !string.IsNullOrEmpty(r.Key) && !r.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase))
+                    menuSingle.Add(r.Key.ToUpperInvariant());
+            }
+            Dictionary<string, List<string>> owners = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (ToolRow t in tools)
+            {
+                if (string.IsNullOrEmpty(t.Key) || t.Key.Equals("NULL", StringComparison.OrdinalIgnoreCase)) continue;
+                List<string> uuids;
+                if (!owners.TryGetValue(t.Key.ToUpperInvariant(), out uuids)) { uuids = new List<string>(); owners[t.Key.ToUpperInvariant()] = uuids; }
+                if (!uuids.Contains(t.Uuid)) uuids.Add(t.Uuid);
+            }
+
+            Dictionary<string, string> names = ReadToolNodeNames(out err);
+            string funcErr;
+            foreach (CspFunction f in CspFunctionCatalog.Build(out funcErr))
+                if (f.Kind == "tool" && !string.IsNullOrEmpty(f.ToolUuid)) names[f.ToolUuid.ToUpperInvariant()] = f.Name;
+
+            ToolKeyChoice best = null;
+            foreach (char ch in "YUIOPHJKLNM")
+            {
+                string k = ch.ToString();
+                if (blocked.Contains(k) || menuSingle.Contains(k)) continue;
+                ToolKeyChoice c = new ToolKeyChoice();
+                c.Key = k;
+                List<string> uuids;
+                if (owners.TryGetValue(k, out uuids))
+                {
+                    foreach (string u in uuids)
+                    {
+                        c.OwnerUuids.Add(u);
+                        string n;
+                        if (!names.TryGetValue(u, out n) || string.IsNullOrEmpty(n)) n = u;
+                        c.OwnerNames.Add(n);
+                    }
+                }
+                if (c.IsFree) return c;
+                if (best == null || c.OwnerUuids.Count < best.OwnerUuids.Count) best = c;
+            }
+            return best;
+        }
+
+        static Dictionary<string, string> ReadToolNodeNames(out string err)
+        {
+            err = "";
+            Dictionary<string, string> names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string toolsPath = Path.Combine(Path.GetDirectoryName(WorkSpaceDir), "Tool", "EditImageTool.todb");
+                if (!File.Exists(toolsPath)) { err = "找不到 CSP 工具表"; return names; }
+                IntPtr db;
+                if (sqlite3_open_v2(Z(toolsPath), out db, 1, IntPtr.Zero) != 0) { err = "打不开 CSP 工具表"; return names; }
+                try
+                {
+                    IntPtr st;
+                    if (sqlite3_prepare_v2(db, Z("select upper(hex(NodeUuid)), NodeName from Node"), -1, out st, IntPtr.Zero) != 0)
+                    {
+                        err = Err(db);
+                        return names;
+                    }
+                    try
+                    {
+                        while (sqlite3_step(st) == 100)
+                        {
+                            string uuid = Text(st, 0).ToUpperInvariant();
+                            string n = Text(st, 1);
+                            if (uuid.Length > 0 && n.Length > 0 && !names.ContainsKey(uuid)) names[uuid] = n;
+                        }
+                    }
+                    finally { sqlite3_finalize(st); }
+                }
+                finally { sqlite3_close(db); }
+            }
+            catch (Exception ex) { err = ex.Message; }
+            return names;
         }
 
         static bool BackupWorkspace(string workDir, string file)
@@ -1423,9 +1668,20 @@ namespace PenRadial
                 if (File.Exists(main)) File.Copy(main, Path.Combine(bdir, file + "." + ts + ".bak"), true);
                 string mod = Path.Combine(workDir, "Modified", file);
                 if (File.Exists(mod)) File.Copy(mod, Path.Combine(bdir, "Modified_" + file + "." + ts + ".bak"), true);
+                string active = ActiveShortcutPathFor(workDir);
+                if (!string.IsNullOrEmpty(active) && File.Exists(active))
+                    File.Copy(active, Path.Combine(bdir, "default.khc." + ts + ".bak"), true);
                 return true;
             }
             catch { return false; }
+        }
+
+        static string ActiveShortcutPathFor(string workDir)
+        {
+            string dir = ResolveDir(workDir).TrimEnd('\\', '/');
+            DirectoryInfo parent = Directory.GetParent(dir);
+            if (parent == null) return null;
+            return Path.Combine(parent.FullName, "Shortcut", "default.khc");
         }
 
         // Create one backup before a batch of automatic shortcut writes.
@@ -1442,8 +1698,13 @@ namespace PenRadial
 
         static bool ApplySetOneFile(string path, string command, string type, string key, int mod, out string err)
         {
+            return ApplySetOneFile(path, command, type, key, mod, out err, "workspaceshortcutmenu");
+        }
+
+        static bool ApplySetOneFile(string path, string command, string type, string key, int mod, out string err, string table)
+        {
             err = "";
-            List<Row> rows = ReadRows(path, out err);
+            List<Row> rows = ReadRows(path, out err, table);
             if (rows.Count == 0) return err == "";
             Row target = null;
             foreach (Row r in rows)
@@ -1458,11 +1719,11 @@ namespace PenRadial
             if (target == null)
             {
                 string ty = string.IsNullOrEmpty(type) ? "advancedcommand" : type;
-                sql = "INSERT INTO workspaceshortcutmenu (menucommandtype, menucommand, shortcut, modifier) VALUES ('" + Esc(ty) + "','" + Esc(command) + "','" + Esc(key) + "'," + mod + ");";
+                sql = "INSERT INTO " + table + " (menucommandtype, menucommand, shortcut, modifier) VALUES ('" + Esc(ty) + "','" + Esc(command) + "','" + Esc(key) + "'," + mod + ");";
             }
             else
             {
-                sql = "UPDATE workspaceshortcutmenu SET shortcut='" + Esc(key) + "', modifier=" + mod + " WHERE menucommand='" + Esc(command) + "' AND menucommandtype='" + Esc(target.Type) + "' AND shortcut='" + Esc(target.Key) + "' AND modifier=" + target.Mod + ";";
+                sql = "UPDATE " + table + " SET shortcut='" + Esc(key) + "', modifier=" + mod + " WHERE menucommand='" + Esc(command) + "' AND menucommandtype='" + Esc(target.Type) + "' AND shortcut='" + Esc(target.Key) + "' AND modifier=" + target.Mod + ";";
             }
             return Exec(path, "BEGIN;\n" + sql + "\nCOMMIT;", out err);
         }
@@ -1479,7 +1740,7 @@ namespace PenRadial
             }
             if (!found)
             {
-                if (requireRow) { err = "CSP 工具表里找不到该工具"; return false; }
+                if (requireRow) { err = "CSP 当前工作区里找不到该工具，请先在 CSP 里正常关闭一次再刷新重试"; return false; }
                 return true;
             }
             string sql = "BEGIN;\nUPDATE workspaceshortcuttool SET shortcut='" + Esc(key) + "' WHERE hex(uuid)='" + Esc(uuid.ToUpperInvariant()) + "';\nCOMMIT;";
@@ -1502,15 +1763,84 @@ namespace PenRadial
             key = key.ToUpperInvariant();
             string main = Path.Combine(dir, file);
             if (!File.Exists(main)) { message = "找不到工作区文件：" + main; return false; }
+            string statePath = CurrentWorkspacePath(dir, file);
             if (backup) BackupWorkspace(dir, file);
             string e;
-            if (!ApplyToolKeyOneFile(main, uuid, key, true, out e)) { message = "写入 CSP 工具快捷键失败：" + e; return false; }
-            string modPath = Path.Combine(dir, "Modified", file);
-            if (File.Exists(modPath))
+            if (!ApplyToolKeyOneFile(statePath, uuid, key, true, out e)) { message = "写入 CSP 工具快捷键失败：" + e; return false; }
+            if (!string.Equals(statePath, main, StringComparison.OrdinalIgnoreCase))
             {
-                if (!ApplyToolKeyOneFile(modPath, uuid, key, false, out e)) { message = "主工作区已写入，但 Modified 副本写入失败：" + e; return false; }
+                // 主文件里没有的新工具不会在旧基线上有行；能找到就同步更新，找不到不影响已经生效的 Modified 状态。
+                if (!ApplyToolKeyOneFile(main, uuid, key, false, out e)) { message = "当前工作区已写入，但主工作区副本写入失败：" + e; return false; }
             }
             message = "已写入工具快捷键：" + key;
+            return true;
+        }
+
+        // 替换工具快捷键时，清掉旧工具占用的同一个单键（写 NULL）。
+        static bool ApplyReplaceToolOneFile(string path, string newUuid, string key, List<string> ownerUuids, bool requireNewRow, out string err)
+        {
+            err = "";
+            List<ToolRow> rows = ReadToolRows(path, out err);
+            if (rows.Count == 0 && err != "") return false;
+            bool foundNew = false;
+            foreach (ToolRow r in rows)
+                if (string.Equals(r.Uuid, newUuid, StringComparison.OrdinalIgnoreCase)) { foundNew = true; break; }
+            if (!foundNew && requireNewRow) { err = "CSP 当前工作区里找不到该工具，请先在 CSP 里正常关闭一次再刷新重试"; return false; }
+            StringBuilder sql = new StringBuilder("BEGIN;\n");
+            sql.Append("UPDATE workspaceshortcuttool SET shortcut='").Append(Esc(key)).Append("' WHERE hex(uuid)='")
+               .Append(Esc(newUuid.ToUpperInvariant())).Append("';\n");
+            if (ownerUuids != null)
+            {
+                foreach (string owner in ownerUuids)
+                {
+                    if (string.Equals(owner, newUuid, StringComparison.OrdinalIgnoreCase)) continue;
+                    sql.Append("UPDATE workspaceshortcuttool SET shortcut='NULL' WHERE hex(uuid)='")
+                       .Append(Esc(owner.ToUpperInvariant())).Append("';\n");
+                }
+            }
+            sql.Append("COMMIT;");
+            return Exec(path, sql.ToString(), out err);
+        }
+
+        public static bool ReplaceToolShortcut(string uuid, string key, List<string> ownerUuids, string workDir, out string message)
+        {
+            message = "";
+            string dir = ResolveDir(workDir);
+            string file, name;
+            if (!GetCurrent(dir, out file, out name)) { message = "找不到 CSP 当前工作区"; return false; }
+            if (string.IsNullOrEmpty(uuid)) { message = "工具 ID 为空"; return false; }
+            if (string.IsNullOrEmpty(key)) { message = "工具快捷键为空"; return false; }
+            key = key.ToUpperInvariant();
+            string main = Path.Combine(dir, file);
+            if (!File.Exists(main)) { message = "找不到工作区文件：" + main; return false; }
+            string statePath = CurrentWorkspacePath(dir, file);
+            string e;
+            if (!ApplyReplaceToolOneFile(statePath, uuid, key, ownerUuids, true, out e)) { message = "替换 CSP 工具快捷键失败：" + e; return false; }
+            if (!string.Equals(statePath, main, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!ApplyReplaceToolOneFile(main, uuid, key, ownerUuids, false, out e)) { message = "当前工作区已替换，但主工作区副本写入失败：" + e; return false; }
+            }
+            message = "已替换工具快捷键：" + key;
+            return true;
+        }
+
+        public static bool ClearToolShortcut(string uuid, string workDir, out string message)
+        {
+            message = "";
+            string dir = ResolveDir(workDir);
+            string file, name;
+            if (!GetCurrent(dir, out file, out name)) { message = "找不到 CSP 当前工作区"; return false; }
+            if (string.IsNullOrEmpty(uuid)) { message = "工具 ID 为空"; return false; }
+            string main = Path.Combine(dir, file);
+            if (!File.Exists(main)) { message = "找不到工作区文件：" + main; return false; }
+            string statePath = CurrentWorkspacePath(dir, file);
+            string e;
+            if (!ApplyToolKeyOneFile(statePath, uuid, "NULL", true, out e)) { message = "清空原工具快捷键失败：" + e; return false; }
+            if (!string.Equals(statePath, main, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!ApplyToolKeyOneFile(main, uuid, "NULL", false, out e)) { message = "当前工作区已清空，但主工作区副本写入失败：" + e; return false; }
+            }
+            message = "已清空原工具快捷键";
             return true;
         }
 
@@ -1541,6 +1871,18 @@ namespace PenRadial
             {
                 if (!ApplySetOneFile(modPath, command, type, key, mod, out e)) { message = "主工作区已写入，但 Modified 副本写入失败：" + e; return false; }
             }
+            // CSP 启动时还会读取 Shortcut\default.khc（当前快捷键设置）。
+            // 只写工作区的话，要等用户在 CSP 里手动“重新读取工作区”才会同步到这个文件。
+            // 同时写入它，重启 CSP 就能直接生效。
+            string activePath = ActiveShortcutPathFor(dir);
+            if (!string.IsNullOrEmpty(activePath) && File.Exists(activePath))
+            {
+                if (!ApplySetOneFile(activePath, command, type, key, mod, out e, "shortcutmenu"))
+                {
+                    message = "工作区已写入，但当前快捷键文件 default.khc 写入失败：" + e;
+                    return false;
+                }
+            }
             message = "已写入 "+ name +"：" + combo;
             return true;
         }
@@ -1553,6 +1895,7 @@ namespace PenRadial
         public string Command;   // menu command id or auto action uuid
         public string Type;
         public string ToolUuid;
+        public string Category;  // CSP 快捷键设置里的分类路径，多级用 / 分隔
         public string[] Aliases;
     }
 
@@ -1666,33 +2009,53 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             List<CspFunction> list = new List<CspFunction>();
             try
             {
+                // 完整的 CSP 快捷键菜单命令目录。每行：
+                // 命令ID|basiccommand或advancedcommand|分类路径|中文名|别名
+                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string raw in CspMenuCatalog.Data.Replace("\r", "").Split('\n'))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0) continue;
+                    string[] p = line.Split('|');
+                    if (p.Length < 5) continue;
+                    CspFunction f = new CspFunction();
+                    f.Kind = "menu";
+                    f.Command = p[0].Trim();
+                    f.Type = p[1].Trim();
+                    f.Category = p[2].Trim();
+                    f.Name = p[3].Trim();
+                    f.Aliases = p[4].Split(',');
+                    if (f.Command.Length == 0 || f.Name.Length == 0 || !seen.Add(f.Command)) continue;
+                    list.Add(f);
+                }
+
+                // 内置表保证常用工具始终在；再合并 CSP 工具面板当前的一级工具组。
+                // 这样在 CSP 里新增工具组后，点刷新就能读到。
                 bool tool = false;
+                HashSet<string> seenTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (string raw in Data.Replace("\r", "").Split('\n'))
                 {
                     string line = raw.Trim();
                     if (line.Length == 0) continue;
                     if (line == "===TOOLS===") { tool = true; continue; }
+                    if (!tool) continue;
                     string[] p = line.Split('|');
+                    if (p.Length < 3) continue;
                     CspFunction f = new CspFunction();
-                    if (!tool)
-                    {
-                        if (p.Length < 4) continue;
-                        f.Kind = "menu";
-                        f.Command = p[0];
-                        f.Type = p[1];
-                        f.Name = p[2];
-                        f.Aliases = p[3].Split(',');
-                    }
-                    else
-                    {
-                        if (p.Length < 3) continue;
-                        f.Kind = "tool";
-                        f.ToolUuid = p[0];
-                        f.Name = p[1];
-                        f.Aliases = p[2].Split(',');
-                    }
+                    f.Kind = "tool";
+                    f.ToolUuid = p[0];
+                    f.Name = p[1];
+                    f.Category = "工具";
+                    f.Aliases = p[2].Split(',');
+                    if (!seenTools.Add(f.ToolUuid)) continue;
                     list.Add(f);
                 }
+                string toolErr;
+                foreach (CspFunction tf in CspWorkspace.GetPaletteTools(out toolErr))
+                {
+                    if (seenTools.Add(tf.ToolUuid)) list.Add(tf);
+                }
+                if (!string.IsNullOrEmpty(toolErr)) err = toolErr;
             }
             catch (Exception ex) { err = ex.Message; }
             return list;
@@ -1982,7 +2345,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 RestoreProfileAfterDialog(keepProfile);
             };
             Label aaNote = new Label();
-            aaNote.Text = "点选 CSP 功能放进圆盘空扇区：\n有快捷键就绑定，没有就生成。\n（生成时先关闭 CSP）";
+            aaNote.Text = "点选 CSP 功能放进圆盘空扇区：\n有快捷键就绑定；菜单/自动动作没有才生成复杂组合键。\n工具只用右半边字母 YUIOPHJKLNM 单键；占用会询问替换什么功能（生成时先关闭 CSP）";
             aaNote.ForeColor = Color.DimGray;
             aaNote.SetBounds(10, 406, 240, 80);
             pageGlobal.Controls.Add(aaNote);
@@ -1990,7 +2353,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             Button acBtn = MakeButton("自动补全快捷键", 260, 370, 220, 30);
             acBtn.Click += delegate { AutoCompleteSectorShortcuts(); };
             Label acNote = new Label();
-            acNote.Text = "扫描圆盘里还没绑定的扇区：\n标签空着时，填了组合键也会自动反查功能并填上名字；\n有现成快捷键就绑定，没有就生成（生成时先关闭 CSP）。";
+            acNote.Text = "扫描圆盘里还没绑定的扇区：\n标签空着时，填了组合键也会自动反查功能并填上名字；\n有现成快捷键就绑定；菜单/自动动作才生成复杂组合键；工具只用右半边字母 YUIOPHJKLNM 单键，占用会询问替换什么功能（生成时先关闭 CSP）。";
             acNote.ForeColor = Color.DimGray;
             acNote.SetBounds(260, 406, 320, 80);
             pageGlobal.Controls.Add(acNote);
@@ -2733,6 +3096,8 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             public int NewMod;
             public string NewLabel;
             public bool Generate;
+            public List<string> ReplaceOwnerUuids = new List<string>();
+            public string ReplaceOwnerText = "";
         }
 
         static bool MenuComboUsed(List<CspWorkspace.Row> rows, string key, int mod)
@@ -2832,6 +3197,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 f.Name = a.Name;
                 f.Command = a.Uuid;
                 f.Type = "advancedcommand";
+                f.Category = "自动动作";
                 f.Aliases = new string[] { a.Name };
                 funcs.Add(f);
             }
@@ -3022,14 +3388,27 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                                 {
                                     string k; int m;
                                     k = CspWorkspace.KeyForCombo(it.Combo, out m);
-                                    if (!string.IsNullOrEmpty(it.Combo) && k != null && m == 0 && !ToolKeyUsed(rows, tools, k) && !extraTool.Contains(k))
+                                    if (!string.IsNullOrEmpty(it.Combo) && k != null && m == 0 && CspWorkspace.IsRightHandToolKey(k) && !ToolKeyUsed(rows, tools, k) && !extraTool.Contains(k))
                                     {
                                         pi.NewKey = k; pi.NewMod = 0; pi.NewCombo = k; ok = true;
                                     }
                                     if (!ok)
                                     {
-                                        string nk;
-                                        if (CspWorkspace.FindFreeToolKey(profiles, extraTool, null, out nk)) { pi.NewKey = nk; pi.NewMod = 0; pi.NewCombo = nk; ok = true; }
+                                        string choiceErr;
+                                        CspWorkspace.ToolKeyChoice choice = CspWorkspace.FindRightHandToolKeyChoice(profiles, extraTool, null, out choiceErr);
+                                        if (choice != null)
+                                        {
+                                            pi.NewKey = choice.Key; pi.NewMod = 0; pi.NewCombo = choice.Key; ok = true;
+                                            if (!choice.IsFree)
+                                            {
+                                                pi.ReplaceOwnerUuids = new List<string>(choice.OwnerUuids);
+                                                pi.ReplaceOwnerText = choice.OwnerText;
+                                                // 本次计划里原功能的快捷键已经决定让出去，后续规划不能再把它当成可用快捷键。
+                                                foreach (string ownerUuid in choice.OwnerUuids)
+                                                    foreach (CspWorkspace.ToolRow t in tools)
+                                                        if (string.Equals(t.Uuid, ownerUuid, StringComparison.OrdinalIgnoreCase)) t.Key = "NULL";
+                                            }
+                                        }
                                     }
                                     if (ok) extraTool.Add(pi.NewKey);
                                 }
@@ -3060,7 +3439,13 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                                 }
                                 else
                                 {
-                                    if (unmatchedCount < 30) unmatched.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区「" + it.Label + "」找不到可用的空闲快捷键");
+                                    if (unmatchedCount < 30)
+                                    {
+                                        if (f.Kind == "tool")
+                                            unmatched.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区「" + it.Label + "」：字母键盘右半边（YUIOPHJKLNM）没有可用单键（都跟圆盘冲突，或本次已分配完），未自动生成工具快捷键");
+                                        else
+                                            unmatched.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区「" + it.Label + "」找不到可用的空闲快捷键");
+                                    }
                                     unmatchedCount++;
                                     handled = true;
                                 }
@@ -3108,7 +3493,12 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 foreach (AutoPlanItem pi in plan)
                 {
                     sb.Append("· " + pi.Profile.Name + " / " + (string.IsNullOrEmpty(pi.Item.Label) ? "(无标签)" : pi.Item.Label) + " → " + pi.FunctionName);
-                    if (pi.Generate) sb.Append("（生成新快捷键 " + pi.NewCombo + "）");
+                    if (pi.Generate)
+                    {
+                        sb.Append("（生成新快捷键 " + pi.NewCombo);
+                        if (pi.ReplaceOwnerUuids.Count > 0) sb.Append("；会替换 " + pi.ReplaceOwnerText + " 的 " + pi.NewKey);
+                        sb.Append("）");
+                    }
                     else sb.Append("（使用现有快捷键 " + pi.NewCombo + "）");
                     sb.Append("\n");
                 }
@@ -3132,7 +3522,10 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 MessageBox.Show(sb.ToString(), "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            string confirm = sb.ToString() + "\n\n是否应用这些调整？";
+            bool anyReplace = false;
+            foreach (AutoPlanItem pi in plan) if (pi.ReplaceOwnerUuids.Count > 0) { anyReplace = true; break; }
+            string confirm = sb.ToString() + (anyReplace ? "\n\n注意：带「会替换」的项目会把该键从原功能清掉，再给新工具使用。" : "") +
+                             (anyReplace ? "\n\n是否应用这些调整（包括替换上面标注的原功能快捷键）？" : "\n\n是否应用这些调整？");
             if (needWrite) confirm += "\n\n请确认 CSP 已经保存并关闭；如果还开着，请先点「否」，关闭 CSP 后再点一次。";
             if (MessageBox.Show(confirm, "歪的魔幻轮盘", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
@@ -3157,7 +3550,11 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                     string msg;
                     if (pi.Kind == "tool")
                     {
-                        if (!CspWorkspace.SetToolShortcut(pi.ToolUuid, pi.NewKey, null, false, out msg)) { errors.Add(pi.FunctionName + "：" + msg); continue; }
+                        if (pi.ReplaceOwnerUuids.Count > 0)
+                        {
+                            if (!CspWorkspace.ReplaceToolShortcut(pi.ToolUuid, pi.NewKey, pi.ReplaceOwnerUuids, null, out msg)) { errors.Add(pi.FunctionName + "：" + msg); continue; }
+                        }
+                        else if (!CspWorkspace.SetToolShortcut(pi.ToolUuid, pi.NewKey, null, false, out msg)) { errors.Add(pi.FunctionName + "：" + msg); continue; }
                     }
                     else
                     {
@@ -3191,7 +3588,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             done.Append("已应用 " + applied + " 个扇区");
             if (generated > 0) done.Append("，其中 " + generated + " 个写入了新的 CSP 快捷键");
             done.Append("。");
-            if (applied > 0 && generated > 0) done.Append("\n请重新打开 CSP（或重新读取工作区）使新快捷键生效。");
+            if (applied > 0 && generated > 0) done.Append("\n已自动写入 CSP 当前快捷键文件；请重新打开 CSP 使新快捷键生效。如没出现，再在 CSP 里重新读取当前工作区。");
             if (errors.Count > 0) done.Append("\n\n有 " + errors.Count + " 项失败：\n· " + string.Join("\n· ", errors.ToArray()));
             MessageBox.Show(done.ToString(), "歪的魔幻轮盘", MessageBoxButtons.OK, errors.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
@@ -3452,7 +3849,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 string err;
                 if (!owner.SaveWorkingConfig(out err)) lines.Add("保存圆盘设置失败：" + err);
             }
-            MessageBox.Show("已处理 " + done + " 个自动动作：\n" + string.Join("\n", lines.ToArray()) + "\n\n请重新打开 CSP（或重新读取工作区）后生效。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("已处理 " + done + " 个自动动作：\n" + string.Join("\n", lines.ToArray()) + "\n\n已自动写入 CSP 当前快捷键文件；请重新打开 CSP 后生效。如没出现，再在 CSP 里重新读取当前工作区。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
             ReloadList();
         }
     }
@@ -3677,10 +4074,12 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
         {
             if (on)
             {
+                ringHook.HotkeyVk = active >= 0 ? activeVk : 0;
                 if (!ringHook.Installed) ringHook.Install();
             }
             else
             {
+                ringHook.HotkeyVk = 0;
                 if (ringHook.Installed) ringHook.Uninstall();
             }
         }

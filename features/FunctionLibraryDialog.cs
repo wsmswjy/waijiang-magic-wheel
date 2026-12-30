@@ -11,6 +11,8 @@ namespace PenRadial
     {
         SettingsForm owner;
         ComboBox typeFilter;
+        ComboBox categoryFilter;
+        TextBox searchBox;
         ListBox list;
         CheckBox wheelChk;
         Label info;
@@ -31,7 +33,10 @@ namespace PenRadial
             {
                 string sc = (HasShortcut && !string.IsNullOrEmpty(Shortcut)) ? Shortcut : "未设置";
                 string wheel = string.IsNullOrEmpty(Wheel) ? "未绑定" : Wheel;
-                return "[" + CspFunctionLibraryDialog.KindLabel(Func.Kind) + "] " + Func.Name +
+                string category = string.IsNullOrEmpty(Func.Category)
+                    ? KindLabel(Func.Kind)
+                    : Func.Category.Replace("/", " › ");
+                return "[" + category + "] " + Func.Name +
                        "    快捷键: " + sc + "    圆盘: " + wheel;
             }
         }
@@ -70,7 +75,7 @@ namespace PenRadial
             filterLabel.SetBounds(20, 14, 44, 22);
             Controls.Add(filterLabel);
 
-            typeFilter = SkinFields.MakeComboBox(this, 66, 10, 170, 26);
+            typeFilter = SkinFields.MakeComboBox(this, 66, 10, 130, 26);
             typeFilter.DropDownStyle = ComboBoxStyle.DropDownList;
             typeFilter.Items.Add("全部");
             typeFilter.Items.Add("自动动作");
@@ -78,11 +83,30 @@ namespace PenRadial
             typeFilter.Items.Add("菜单命令");
             typeFilter.SelectedIndex = 0;
 
+            Label categoryLabel = new Label();
+            categoryLabel.Text = "分类：";
+            categoryLabel.SetBounds(205, 14, 44, 22);
+            Controls.Add(categoryLabel);
+
+            categoryFilter = SkinFields.MakeComboBox(this, 253, 10, 265, 26);
+            categoryFilter.DropDownStyle = ComboBoxStyle.DropDownList;
+            categoryFilter.Items.Add("全部分类");
+            categoryFilter.SelectedIndex = 0;
+
+            Label searchLabel = new Label();
+            searchLabel.Text = "搜索：";
+            searchLabel.SetBounds(528, 14, 44, 22);
+            Controls.Add(searchLabel);
+
+            searchBox = SkinFields.MakeTextBox(this, 576, 10, 184, 26);
+            searchBox.Text = "";
+
             Label multiHint = new Label();
             multiHint.Text = targetMode ? "点选一个功能，再点「填入当前扇区」" : "可按住 Ctrl / Shift 多选";
             multiHint.ForeColor = Color.DimGray;
             multiHint.TextAlign = ContentAlignment.MiddleRight;
             multiHint.SetBounds(400, 14, 360, 22);
+            multiHint.Visible = false;
             Controls.Add(multiHint);
 
             info = new Label();
@@ -109,8 +133,8 @@ namespace PenRadial
             Controls.Add(applyBtn);
 
             Button refreshBtn = new SkinButton();
-            refreshBtn.Text = "刷新";
-            refreshBtn.SetBounds(230, 464, 90, 34);
+            refreshBtn.Text = "刷新工具列表";
+            refreshBtn.SetBounds(230, 464, 130, 34);
             refreshBtn.Click += delegate { ReloadList(); };
             Controls.Add(refreshBtn);
 
@@ -122,15 +146,24 @@ namespace PenRadial
 
             Label footer = new Label();
             footer.Text = targetMode
-                ? "填入当前空扇区：已有快捷键沿用，没有快捷键则生成（生成时先关闭 CSP）。"
-                : "已有 CSP 快捷键的功能只放进圆盘，不改 CSP；没有快捷键时才生成新快捷键。";
+                ? "点选功能再点「填入当前扇区」。已有快捷键沿用；菜单/自动动作才生成复杂组合键，工具只用右半边字母（YUIOPHJKLNM）单键，占用时会询问是否替换。\r\n新增/删除 CSP 工具后，点「刷新工具列表」重新读取。"
+                : "多选：已有快捷键只放进圆盘，不改 CSP；菜单/自动动作才生成复杂组合键，工具只用右半边字母（YUIOPHJKLNM）单键，占用时会询问是否替换。\r\n新增/删除 CSP 工具后，点「刷新工具列表」重新读取。";
             footer.ForeColor = Color.DimGray;
-            footer.SetBounds(20, 508, 740, 22);
+            footer.SetBounds(20, 504, 740, 44);
             Controls.Add(footer);
 
-            typeFilter.SelectedIndexChanged += delegate { PopulateList(); };
+            typeFilter.SelectedIndexChanged += delegate
+            {
+                if ((typeFilter.SelectedIndex == 1 || typeFilter.SelectedIndex == 2) && categoryFilter.SelectedIndex != 0)
+                    categoryFilter.SelectedIndex = 0;
+                PopulateList();
+            };
+            categoryFilter.SelectedIndexChanged += delegate { PopulateList(); };
+            searchBox.TextChanged += delegate { PopulateList(); };
 
             TutorialService.Attach(typeFilter, "cspLibrary");
+            TutorialService.Attach(categoryFilter, "cspLibrary");
+            TutorialService.Attach(searchBox, "cspLibrary");
             TutorialService.Attach(list, "cspLibrary");
             TutorialService.Attach(wheelChk, "cspLibrary");
             TutorialService.Attach(multiHint, "cspLibrary");
@@ -378,13 +411,16 @@ namespace PenRadial
                 int ka = KindRank(a.Func.Kind);
                 int kb = KindRank(b.Func.Kind);
                 if (ka != kb) return ka - kb;
-                int c = string.Compare(a.Func.Name, b.Func.Name, StringComparison.CurrentCulture);
+                int c = string.Compare(a.Func.Category ?? "", b.Func.Category ?? "", StringComparison.CurrentCulture);
+                if (c != 0) return c;
+                c = string.Compare(a.Func.Name, b.Func.Name, StringComparison.CurrentCulture);
                 if (c != 0) return c;
                 c = string.Compare(CspFunctionCatalog.Norm(a.Func.Name), CspFunctionCatalog.Norm(b.Func.Name), StringComparison.Ordinal);
                 if (c != 0) return c;
                 return string.Compare(a.Func.Command, b.Func.Command, StringComparison.Ordinal);
             });
 
+            RebuildCategoryFilter();
             PopulateList();
 
             StringBuilder sb = new StringBuilder();
@@ -429,10 +465,92 @@ namespace PenRadial
             }
         }
 
+        string SelectedCategoryPath()
+        {
+            if (categoryFilter == null || categoryFilter.SelectedIndex <= 0) return "";
+            string text = Convert.ToString(categoryFilter.SelectedItem);
+            return text.Replace(" / ", "/");
+        }
+
+        void RebuildCategoryFilter()
+        {
+            if (categoryFilter == null) return;
+            string previous = SelectedCategoryPath();
+            SortedSet<string> paths = new SortedSet<string>(StringComparer.CurrentCulture);
+            foreach (Entry e in allEntries)
+            {
+                if (e == null || e.Func == null) continue;
+                if (!string.Equals(e.Func.Kind, "menu", StringComparison.OrdinalIgnoreCase)) continue;
+                string category = e.Func.Category;
+                if (string.IsNullOrEmpty(category)) continue;
+                string[] parts = category.Split('/');
+                string path = "";
+                foreach (string part in parts)
+                {
+                    if (string.IsNullOrEmpty(part)) continue;
+                    path = path.Length == 0 ? part : path + "/" + part;
+                    paths.Add(path);
+                }
+            }
+
+            categoryFilter.BeginUpdate();
+            try
+            {
+                categoryFilter.Items.Clear();
+                categoryFilter.Items.Add("全部分类");
+                foreach (string path in paths) categoryFilter.Items.Add(path.Replace("/", " / "));
+            }
+            finally
+            {
+                categoryFilter.EndUpdate();
+            }
+
+            int selected = 0;
+            if (!string.IsNullOrEmpty(previous))
+            {
+                string display = previous.Replace("/", " / ");
+                for (int i = 0; i < categoryFilter.Items.Count; i++)
+                {
+                    if (string.Equals(Convert.ToString(categoryFilter.Items[i]), display, StringComparison.Ordinal))
+                    {
+                        selected = i;
+                        break;
+                    }
+                }
+            }
+            categoryFilter.SelectedIndex = selected;
+        }
+
+        static bool TextContains(string source, string query)
+        {
+            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(query)) return false;
+            if (source.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0) return true;
+            string normalizedSource = CspFunctionCatalog.Norm(source);
+            string normalizedQuery = CspFunctionCatalog.Norm(query);
+            return normalizedQuery.Length > 0 &&
+                   normalizedSource.IndexOf(normalizedQuery, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        bool MatchesSearch(Entry e, string query)
+        {
+            CspFunction f = e.Func;
+            if (TextContains(f.Name, query) || TextContains(f.Category, query) || TextContains(f.Command, query)) return true;
+            if (f.Aliases != null)
+            {
+                foreach (string alias in f.Aliases)
+                {
+                    if (TextContains(alias, query)) return true;
+                }
+            }
+            return false;
+        }
+
         void PopulateList()
         {
             if (list == null) return;
             string kind = SelectedFilterKind();
+            string category = SelectedCategoryPath();
+            string query = searchBox == null ? "" : (searchBox.Text ?? "").Trim();
             list.BeginUpdate();
             try
             {
@@ -440,8 +558,17 @@ namespace PenRadial
                 foreach (Entry e in allEntries)
                 {
                     if (kind != null && !string.Equals(e.Func.Kind, kind, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (category.Length > 0)
+                    {
+                        if (!string.Equals(e.Func.Kind, "menu", StringComparison.OrdinalIgnoreCase)) continue;
+                        string current = e.Func.Category ?? "";
+                        if (!string.Equals(current, category, StringComparison.Ordinal) &&
+                            !current.StartsWith(category + "/", StringComparison.Ordinal)) continue;
+                    }
+                    if (query.Length > 0 && !MatchesSearch(e, query)) continue;
                     list.Items.Add(e);
                 }
+                if (list.Items.Count > 0) list.TopIndex = 0;
             }
             finally
             {
@@ -612,19 +739,49 @@ namespace PenRadial
 
                 if (IsTool(f))
                 {
-                    if (!CspWorkspace.FindFreeToolKey(profiles, extraTool, null, out key))
+                    // CSP 的工具快捷键只能单键；自动挑键只用字母键盘右半边。
+                    // 右侧键已被别的工具占用时，先问清楚要替换谁。
+                    string choiceErr;
+                    CspWorkspace.ToolKeyChoice choice = CspWorkspace.FindRightHandToolKeyChoice(profiles, extraTool, null, out choiceErr);
+                    if (choice == null)
                     {
-                        lines.Add(f.Name + "：没有空闲工具快捷键，已跳过");
+                        lines.Add(f.Name + "：字母键盘右半边（YUIOPHJKLNM）没有可用单键（都跟圆盘冲突，或本次已分配完），已跳过。");
                         hadError = true;
                         skipped++;
                         continue;
                     }
-                    if (!CspWorkspace.SetToolShortcut(f.ToolUuid, key, null, false, out msg))
+                    key = choice.Key;
+                    if (!choice.IsFree)
                     {
-                        lines.Add(f.Name + "：" + msg);
-                        hadError = true;
-                        skipped++;
-                        continue;
+                        string prompt = "「" + choice.Key + "」已经被 CSP 的「" + choice.OwnerText + "」使用。\n\n要把 " +
+                                        choice.Key + " 替换给工具「" + f.Name + "」吗？\n替换后「" + choice.OwnerText + "」会失去这个快捷键。";
+                        if (MessageBox.Show(prompt, "替换工具快捷键", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                        {
+                            lines.Add(f.Name + "：未替换已占用的 " + choice.Key + "（原属 " + choice.OwnerText + "），已跳过");
+                            skipped++;
+                            continue;
+                        }
+                    }
+                    if (!choice.IsFree)
+                    {
+                        if (!CspWorkspace.ReplaceToolShortcut(f.ToolUuid, key, choice.OwnerUuids, null, out msg))
+                        {
+                            lines.Add(f.Name + "：" + msg);
+                            hadError = true;
+                            skipped++;
+                            continue;
+                        }
+                        lines.Add("已把 " + key + " 从「" + choice.OwnerText + "」替换给「" + f.Name + "」");
+                    }
+                    else
+                    {
+                        if (!CspWorkspace.SetToolShortcut(f.ToolUuid, key, null, false, out msg))
+                        {
+                            lines.Add(f.Name + "：" + msg);
+                            hadError = true;
+                            skipped++;
+                            continue;
+                        }
                     }
                     extraTool.Add(key.ToUpperInvariant());
                     combo = key;
@@ -678,7 +835,7 @@ namespace PenRadial
             sb.Append("。");
             if (skipped > 0) sb.Append("跳过 " + skipped + " 个。");
             if (lines.Count > 0) sb.Append("\n\n" + string.Join("\n", lines.ToArray()));
-            if (generated > 0) sb.Append("\n\n请重新打开 CSP（或重新读取工作区）使新快捷键生效。");
+            if (generated > 0) sb.Append("\n\n已自动写入 CSP 当前快捷键文件；请重新打开 CSP 使新快捷键生效。如没出现，再在 CSP 里重新读取当前工作区。");
             MessageBox.Show(sb.ToString(), "CSP 功能库", MessageBoxButtons.OK,
                 hadError ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
 
