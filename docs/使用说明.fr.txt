@@ -1,0 +1,100 @@
+Roue Magique Waijiang (歪的魔幻轮盘 · Lanceur radial portable multi-roues)
+========================================
+
+[Prise en main]
+1. Extrayez l'archive dans un dossier fixe et double-cliquez sur 歪的魔幻轮盘.exe pour ouvrir les Paramètres.
+   Au premier démarrage, un guide rapide s'affiche une seule fois (quand fermer CSP et comment changer d'espace de travail).
+   Cliquez sur « Index du tutoriel » en bas des Paramètres pour tout revoir, ou survolez un contrôle pendant 2 secondes pour afficher une astuce et un exemple.
+2. Onglet « Roue » : gérez vos roues à gauche (Nouveau / Dupliquer / Supprimer).
+   Chaque roue possède son propre raccourci d'appel et 8 secteurs.
+3. Faites glisser la poignée ≡ d'une ligne pour déplacer un secteur vers une autre direction ; faites glisser les éléments de la liste gauche pour réordonner les roues.
+4. Onglet « Général » : liste blanche d'applications, mode d'appel (Maintien / Bascule), Thème (4 thèmes), Police, Rayon, Opacité, Langue et Lancement au démarrage de Windows.
+   Une liste blanche vide active la roue partout ; renseignez des applications (ex. CLIPStudioPaint) pour que vos touches tapent normalement ailleurs.
+5. Onglet « Outils CSP » : Gestionnaire de liaisons, Vérification des conflits et Sauvegarde / Restauration CSP.
+6. Cliquez sur « Enregistrer et appliquer » après vos modifications.
+7. Cliquer sur un libellé de secteur vide ouvre la Bibliothèque de fonctions CSP pour remplir ce secteur directement
+   (réutilise les raccourcis CSP existants ; génère une combinaison pour les commandes/actions sans raccourci ; utilise la moitié droite du clavier YUIOPHJKLNM pour les outils en demandant confirmation avant tout remplacement).
+
+La configuration est enregistrée dans PenRadial.json à côté de l'exécutable (les anciens fichiers PenRadial.ini sont migrés automatiquement).
+
+[Langue de l'interface]
+Onglet Général -> Langue :
+Par défaut, l'application suit la langue d'interface de Windows : zh-* -> chinois simplifié, ja-* -> japonais, fr-* -> français, en-* -> anglais, autres langues -> chinois simplifié.
+Vous pouvez basculer manuellement entre 简体中文, 日本語, English et Français. L'interface se met à jour immédiatement ; cliquez sur « Enregistrer et appliquer » pour mémoriser votre choix dans PenRadial.json au-delà des redémarrages.
+
+[Thèmes]
+Onglet Général -> Thème : Ciel clair, Néon spatial, Atelier croquis et Noir & Or minimal.
+Chaque thème adapte la fenêtre, la bannière illustrée, les contrôles et la palette de la roue.
+Conservez le dossier skins à côté de l'exécutable pour afficher les illustrations d'en-tête.
+
+[Polices intégrées]
+Trois polices open-source SIL OFL 1.1 sont fournies sans installation système requise :
+- Noto Sans SC (Regular / Bold)
+- LXGW WenKai TC
+- Noto Serif SC (Regular / Bold)
+Choisissez Suivre le thème, Source Han Sans, LXGW WenKai ou Source Han Serif dans Général puis cliquez sur Enregistrer et appliquer.
+Déplacez toujours les dossiers fonts, skins et i18n avec l'exécutable ; en cas d'absence, la police système est utilisée.
+
+[Synchroniser vers CSP]
+Enregistrez et fermez CSP d'abord, ajustez vos roues, puis cliquez sur « Enregistrer et synchroniser vers CSP » dans Général.
+Les raccourcis des secteurs liés sont écrits dans l'espace de travail actif de CSP (.spws sous %APPDATA%\CELSYSUserData\...\WorkSpace\) ainsi que dans le fichier de raccourcis lu au démarrage de CSP.
+Rouvrez CSP pour appliquer. Si les raccourcis n'apparaissent pas, ouvrez Fenêtre -> Espace de travail -> Recharger l'espace de travail actuel, cochez « Paramètres de raccourci » et validez par OK.
+
+[Auto-compléter les raccourcis]
+Onglet Général -> « Auto-compléter les raccourcis » :
+Analyse les secteurs non liés et identifie les fonctions par libellé ou raccourci.
+- Si CSP possède déjà un raccourci, il est lié au secteur.
+- Sinon : une combinaison libre est générée pour les commandes/actions et écrite dans CSP ; pour les outils (touche simple uniquement dans CSP), une touche libre de la moitié droite (YUIOPHJKLNM) est attribuée ou proposée en remplacement après confirmation. Les touches déjà utilisées sur vos roues, la moitié gauche et les chiffres ne sont jamais modifiés.
+Prend en charge les 925 commandes de menu CSP, les actions automatiques, les outils intégrés et les groupes d'outils principaux de la palette CSP. Enregistrez et fermez toujours CSP avant de générer de nouveaux raccourcis.
+
+[Recherche inverse de raccourci]
+Laissez le libellé vide, saisissez ou enregistrez un raccourci puis cliquez sur « Auto-compléter les raccourcis » (ou enregistrez directement avec un libellé vide) pour retrouver le nom de la fonction CSP. Les libellés déjà remplis ne sont jamais écrasés.
+
+[Bibliothèque de fonctions CSP]
+Onglet Général -> « Bibliothèque CSP… » : regroupe les actions automatiques, les outils et les 925 commandes de menu CSP.
+- Filtrez par Type, Catégorie hiérarchique ou Recherche (nom traduit, nom d'origine, catégorie ou ID de commande).
+- Après ajout/suppression d'outils dans CSP, cliquez sur « Actualiser les outils » (enregistrez et fermez CSP une fois si un nouvel outil n'apparaît pas encore).
+- Cliquer sur un libellé vide dans l'onglet Roue ouvre la bibliothèque en sélection unique (« Remplir le secteur actuel »).
+
+[Gestionnaire de liaisons]
+Onglet Outils CSP -> « Gestionnaire de liaisons… » : affiche la fonction CSP liée à chaque secteur et permet de supprimer une liaison (côté roue uniquement, sans toucher à CSP). Signale les libellés qui semblent correspondre à une autre fonction.
+
+[Vérifier les conflits de raccourcis]
+Onglet Outils CSP -> « Vérifier les conflits » : analyse en lecture seule des doublons entre secteurs, collisions avec les raccourcis de roue, raccourcis CSP ambigus, incohérences de liaison et touches réservées Windows, avec exemples de touches libres.
+
+[Sauvegarde / Restauration CSP]
+Onglet Outils CSP -> « Sauvegarde / Restauration CSP… » :
+- Une sauvegarde horodatée est créée avant chaque écriture automatique dans CSP (la plus récente en haut).
+- Restaurez la sauvegarde sélectionnée ou cliquez sur « Restaurer la dernière sauvegarde ».
+- Enregistrez et fermez toujours CSP avant toute restauration. Une copie de sécurité est conservée avant écrasement et seule la configuration CSP est restaurée (vos roues restent inchangées).
+Dossier de sauvegarde : %LOCALAPPDATA%\歪的魔幻轮盘\CspBackup
+
+[Symétrie horizontale]
+Par défaut, le secteur 1 envoie Ctrl+Alt+Shift+F9 (CSP : Affichage -> Symétrie horizontale). Utilisez « Enregistrer et synchroniser vers CSP » si votre espace CSP utilise une autre touche.
+
+[Remarques]
+- Les raccourcis d'appel sont globaux et doivent être uniques entre vos roues.
+- Privilégiez des combinaisons avec Ctrl / Alt plutôt qu'une touche seule.
+- Quand la roue est ouverte, W/E/D/C/X/Z/A/Q sélectionnent les 8 directions. Utiliser l'une d'elles comme raccourci d'appel la réserve à l'ouverture/fermeture pour cette roue.
+- Échap ferme la roue.
+- Si Windows SmartScreen s'affiche au premier lancement, cliquez sur « Informations complémentaires -> Exécuter quand même ».
+
+[Tutoriels intégrés]
+- Cliquez sur « Index du tutoriel » en bas des Paramètres pour consulter tous les sujets et exemples.
+- Survolez n'importe quel contrôle pendant 2 secondes pour afficher une astuce rapide.
+
+[Changement rapide de configuration & Export/Import de pack]
+- Configurations : créez, renommez et supprimez plusieurs configurations (ex. Encrage, Couleur) en haut à gauche de l'onglet Roues.
+  Basculez en un clic via la liste déroulante ou le menu de la barre des tâches -> Changer de configuration.
+- Pack .wheelpkg : cliquez sur « Exporter le pack... » pour regrouper configurations, raccourcis, liaisons CSP et réglages globaux
+  dans un seul fichier .wheelpkg, puis utilisez « Importer le pack... » sur un autre PC (ajout ou remplacement).
+
+[Mises à jour et autres outils]
+- Mises à jour de Waijiang Magic Wheel : https://github.com/wsmswjy/waijiang-magic-wheel
+- GitHub de l'auteur (mises à jour et autres outils) : https://github.com/wsmswjy
+- E-mail pour signaler un bug : wsmswjy@qq.com
+
+[Crédits]
+Waijiang & DeepSeek
+- Waijiang : conception, essais et retours d'amélioration.
+- DeepSeek : développement, interface et tests.

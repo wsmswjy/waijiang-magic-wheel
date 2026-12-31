@@ -83,12 +83,12 @@ namespace PenRadial
             if (rows == null)
             {
                 rows = new List<CspWorkspace.Row>();
-                if (rowErr == null) rowErr = "读取结果为空";
+                if (rowErr == null) rowErr = L10n.T("conflict.emptyRead");
             }
             if (tools == null)
             {
                 tools = new List<CspWorkspace.ToolRow>();
-                if (toolErr == null) toolErr = "读取结果为空";
+                if (toolErr == null) toolErr = L10n.T("conflict.emptyRead");
             }
             if (rowErr == null) rowErr = "";
             if (toolErr == null) toolErr = "";
@@ -107,7 +107,7 @@ namespace PenRadial
             foreach (Group g in identityGroups)
             {
                 if (g.Sectors.Count <= 1) continue;
-                duplicateLines.Add("· 组合键「" + g.DisplayCombo + "」被多个扇区重复使用：" + DescribeSectors(g.Sectors) + "。");
+                duplicateLines.Add(L10n.F("conflict.dupCombo", g.DisplayCombo, DescribeSectors(g.Sectors)));
             }
 
             // 2. 扇区组合键与圆盘热键相同。
@@ -139,8 +139,7 @@ namespace PenRadial
                 if (!byIdentity.TryGetValue(id, out sg)) continue;
                 List<Profile> hp = hotkeyMap[id];
                 string hotkeyText = hp[0].Hotkey == null ? "" : hp[0].Hotkey.Trim();
-                hotkeyLines.Add("· 圆盘热键「" + hotkeyText + "」与扇区组合键相同，会抢走圆盘触发：" +
-                    DescribeSectors(sg.Sectors) + "；使用该热键的圆盘：" + DescribeProfiles(hp) + "。");
+                hotkeyLines.Add(L10n.F("conflict.hotkeyMatch", hotkeyText, DescribeSectors(sg.Sectors), DescribeProfiles(hp)));
             }
 
             // 3. 组合键无法转换为 CSP 快捷键。
@@ -154,8 +153,7 @@ namespace PenRadial
                     if (s.CspKey == null) bad.Add(s);
                 }
                 if (bad.Count == 0) continue;
-                parseLines.Add("· 组合键「" + bad[0].Combo + "」无法解析为 CSP 快捷键（可能是语法错误，或包含 CSP 不支持的 Win 修饰键）：" +
-                    DescribeSectors(bad) + "。");
+                parseLines.Add(L10n.F("conflict.badParse", bad[0].Combo, DescribeSectors(bad)));
             }
 
             // CSP 菜单快捷键和工具单键归并，供第 4、5、7 条检查复用。
@@ -177,8 +175,7 @@ namespace PenRadial
                 ComboTargets t = ResolveTargets(rows, tools, first.CspKey, first.CspMod);
                 targets[g.Key] = t;
                 if (!t.IsAmbiguous) continue;
-                ambiguityLines.Add("· 组合键「" + g.DisplayCombo + "」在 CSP 里对应多个功能：" + DescribeTargets(funcs, t) +
-                    "；涉及扇区：" + DescribeSectors(g.Sectors) + "。");
+                ambiguityLines.Add(L10n.F("conflict.cspAmbiguous", g.DisplayCombo, DescribeTargets(funcs, t), DescribeSectors(g.Sectors)));
             }
 
             // 5. 已绑定扇区与快捷键在 CSP 里唯一对应的功能不一致。
@@ -203,8 +200,7 @@ namespace PenRadial
             {
                 Sector first = g.Sectors[0];
                 ComboTargets t = targets[CspSignature(first.CspKey, first.CspMod)];
-                mismatchLines.Add("· 扇区 " + DescribeSectors(g.Sectors) + " 绑定 " + BindingDisplayName(funcs, first.Item) +
-                    "，但快捷键「" + g.DisplayCombo + "」在 CSP 里是 " + UniqueTargetDisplayName(funcs, t) + "。");
+                mismatchLines.Add(L10n.F("conflict.cspMismatch", DescribeSectors(g.Sectors), BindingDisplayName(funcs, first.Item), g.DisplayCombo, UniqueTargetDisplayName(funcs, t)));
             }
 
             // 6. 系统常用保留键。
@@ -213,8 +209,7 @@ namespace PenRadial
             {
                 string reservedName;
                 if (!reserved.TryGetValue(g.Key, out reservedName)) continue;
-                reservedLines.Add("· 组合键「" + g.DisplayCombo + "」是系统常用保留键（" + reservedName + "），可能被 Windows 占用而导致无法触发：" +
-                    DescribeSectors(g.Sectors) + "。");
+                reservedLines.Add(L10n.F("conflict.reserved", g.DisplayCombo, reservedName, DescribeSectors(g.Sectors)));
             }
 
             List<string> conflictLines = new List<string>();
@@ -226,10 +221,10 @@ namespace PenRadial
             conflictLines.AddRange(reservedLines);
             conflictCount = conflictLines.Count;
 
-            if (conflictCount == 0) return "没有发现快捷键冲突。";
+            if (conflictCount == 0) return L10n.T("conflict.none");
 
             StringBuilder sb = new StringBuilder();
-            sb.Append("发现 " + conflictCount + " 个快捷键冲突：");
+            sb.Append(L10n.F("conflict.foundHeader", conflictCount));
             foreach (string line in conflictLines) sb.Append("\n" + line);
 
             // 7. 未绑定但快捷键唯一对应 CSP 功能的扇区：只作为提示，不计入冲突数。
@@ -250,11 +245,11 @@ namespace PenRadial
             }
             if (hintSectorCount > 0)
             {
-                sb.Append("\n提示：" + hintSectorCount + " 个未绑定扇区的快捷键在 CSP 里唯一对应现有功能，可直接绑定（不计入冲突）");
+                sb.Append(L10n.F("conflict.unboundHint", hintSectorCount));
                 if (hintExamples.Count > 0)
                 {
-                    sb.Append("；例如：" + string.Join("、", hintExamples.ToArray()));
-                    if (hintSectorCount > hintExamples.Count) sb.Append(" 等");
+                    sb.Append(L10n.F("conflict.unboundHintExamples", string.Join(L10n.T("common.listSep"), hintExamples.ToArray())));
+                    if (hintSectorCount > hintExamples.Count) sb.Append(L10n.T("conflict.unboundHintEtc"));
                 }
                 sb.Append("。");
             }
@@ -268,7 +263,7 @@ namespace PenRadial
             }
             if (readProblem.Length > 0)
             {
-                sb.Append("\n提示：未能完整读取 CSP 当前工作区（" + ToSingleLine(readProblem) + "），第 4、5 项 CSP 检查可能不完整。");
+                sb.Append(L10n.F("conflict.readProblem", ToSingleLine(readProblem)));
             }
 
             AppendFreeExamples(sb, profiles);
@@ -517,7 +512,7 @@ namespace PenRadial
             {
                 if (f == null || f.Kind != "tool") continue;
                 if (!string.Equals(f.ToolUuid, uuid, StringComparison.OrdinalIgnoreCase)) continue;
-                if (!string.IsNullOrWhiteSpace(f.Name)) return f.Name;
+                if (!string.IsNullOrWhiteSpace(f.Name)) return L10n.CommandName(f);
             }
             return null;
         }
@@ -526,24 +521,24 @@ namespace PenRadial
         {
             if (!string.IsNullOrWhiteSpace(name)) return name;
             if (!string.IsNullOrWhiteSpace(id)) return id;
-            return "(无标签)";
+            return L10n.T("common.noLabel");
         }
 
         private static string MenuDisplayName(List<CspFunction> funcs, CspWorkspace.Row row)
         {
-            if (row == null) return "(无标签)";
+            if (row == null) return L10n.T("common.noLabel");
             return NameOrId(MenuFunctionName(funcs, row.Command, row.Type), row.Command);
         }
 
         private static string ToolDisplayName(List<CspFunction> funcs, CspWorkspace.ToolRow row)
         {
-            if (row == null) return "(无标签)";
+            if (row == null) return L10n.T("common.noLabel");
             return NameOrId(ToolFunctionName(funcs, row.Uuid), row.Uuid);
         }
 
         private static string BindingDisplayName(List<CspFunction> funcs, Item it)
         {
-            if (it == null) return "(无标签)";
+            if (it == null) return L10n.T("common.noLabel");
             string type = it.CspType == null ? "" : it.CspType;
             string id = it.CspCommand == null ? "" : it.CspCommand;
             if (string.Equals(type, "tool", StringComparison.OrdinalIgnoreCase))
@@ -553,10 +548,10 @@ namespace PenRadial
 
         private static string UniqueTargetDisplayName(List<CspFunction> funcs, ComboTargets t)
         {
-            if (t == null) return "(无标签)";
+            if (t == null) return L10n.T("common.noLabel");
             if (t.Menus.Count == 1 && t.Tools.Count == 0) return MenuDisplayName(funcs, t.Menus[0]);
             if (t.Tools.Count == 1 && t.Menus.Count == 0) return ToolDisplayName(funcs, t.Tools[0]);
-            return "(无标签)";
+            return L10n.T("common.noLabel");
         }
 
         private static string DescribeTargets(List<CspFunction> funcs, ComboTargets t)
@@ -564,20 +559,20 @@ namespace PenRadial
             List<string> parts = new List<string>();
             if (t.Menus != null)
             {
-                foreach (CspWorkspace.Row r in t.Menus) parts.Add("菜单「" + MenuDisplayName(funcs, r) + "」");
+                foreach (CspWorkspace.Row r in t.Menus) parts.Add(L10n.F("conflict.targetMenu", MenuDisplayName(funcs, r)));
             }
             if (t.Tools != null)
             {
-                foreach (CspWorkspace.ToolRow tr in t.Tools) parts.Add("工具「" + ToolDisplayName(funcs, tr) + "」");
+                foreach (CspWorkspace.ToolRow tr in t.Tools) parts.Add(L10n.F("conflict.targetTool", ToolDisplayName(funcs, tr)));
             }
             return JoinLimited(parts, 8);
         }
 
         private static string DescribeSector(Sector s)
         {
-            string profileName = string.IsNullOrWhiteSpace(s.ProfileName) ? "(未命名圆盘)" : s.ProfileName.Trim();
-            string label = string.IsNullOrWhiteSpace(s.Label) ? "(无标签)" : s.Label.Trim();
-            return "圆盘「" + profileName + "」第 " + (s.SectorIndex + 1) + " 个扇区「" + label + "」";
+            string profileName = string.IsNullOrWhiteSpace(s.ProfileName) ? L10n.T("common.unnamedWheel") : s.ProfileName.Trim();
+            string label = string.IsNullOrWhiteSpace(s.Label) ? L10n.T("common.noLabel") : s.Label.Trim();
+            return L10n.F("conflict.sectorDesc", profileName, s.SectorIndex + 1, label);
         }
 
         private static string DescribeSectors(List<Sector> list)
@@ -587,7 +582,7 @@ namespace PenRadial
             int max = 12;
             for (int i = 0; i < list.Count && i < max; i++) parts.Add(DescribeSector(list[i]));
             string text = string.Join("、", parts.ToArray());
-            if (list.Count > max) text += " 等共 " + list.Count + " 个扇区";
+            if (list.Count > max) text += L10n.F("conflict.moreSectors", list.Count);
             return text;
         }
 
@@ -598,7 +593,7 @@ namespace PenRadial
             foreach (Profile p in list)
             {
                 if (p == null) continue;
-                string name = string.IsNullOrWhiteSpace(p.Name) ? "(未命名圆盘)" : p.Name.Trim();
+                string name = string.IsNullOrWhiteSpace(p.Name) ? L10n.T("common.unnamedWheel") : p.Name.Trim();
                 if (!names.Contains(name)) names.Add(name);
             }
             return JoinLimited(names, 8);
@@ -611,10 +606,10 @@ namespace PenRadial
             int n = Math.Min(items.Count, max);
             for (int i = 0; i < n; i++)
             {
-                if (i > 0) sb.Append("、");
+                if (i > 0) sb.Append(L10n.T("common.listSep"));
                 sb.Append(items[i]);
             }
-            if (items.Count > n) sb.Append(" 等共 " + items.Count + " 项");
+            if (items.Count > n) sb.Append(L10n.F("conflict.moreItems", items.Count));
             return sb.ToString();
         }
 
@@ -651,15 +646,15 @@ namespace PenRadial
 
             if (hasMenu || hasTool)
             {
-                sb.Append("\n空闲替代示例（仅为示例，请自行更换并在 CSP 里绑定）：");
-                if (hasMenu) sb.Append("菜单组合键 " + menuCombo);
-                if (hasMenu && hasTool) sb.Append("；");
-                if (hasTool) sb.Append("工具单键 " + toolKey);
+                sb.Append(L10n.T("conflict.freeExamples"));
+                if (hasMenu) sb.Append(L10n.F("conflict.freeMenu", menuCombo));
+                if (hasMenu && hasTool) sb.Append(L10n.T("common.semiSep"));
+                if (hasTool) sb.Append(L10n.F("conflict.freeTool", toolKey));
                 sb.Append("。");
             }
             else
             {
-                sb.Append("\n空闲替代示例：暂时没有找到可用快捷键，请手动更换。");
+                sb.Append(L10n.T("conflict.noFreeExamples"));
             }
         }
     }

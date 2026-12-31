@@ -1,0 +1,100 @@
+Waijiang Magic Wheel (歪的魔幻轮盘 · Portable Multi-Wheel Radial Shortcut Launcher)
+========================================
+
+[Quick Start]
+1. Extract to any fixed folder and double-click 歪的魔幻轮盘.exe to open Settings.
+   On first launch, a brief startup guide pops up once (covering when to close CSP and how to switch CSP workspaces).
+   Click "Tutorial Index" at the bottom of Settings anytime to review all topics, or hover over any control for 2 seconds to view a quick tip and example.
+2. "Wheel" tab: Manage your wheels on the left (New / Duplicate / Delete).
+   Each wheel has its own trigger hotkey and 8 sectors—hold different hotkeys to summon different wheels.
+3. Drag the ≡ handle at the left of a sector row to move it to another direction; drag items in the left list to reorder wheels.
+4. "Global" tab: App whitelist, trigger mode (Hold / Toggle), Skin (4 themes), Font, Radius, Opacity, Language, and Launch at Windows startup.
+   Leave the whitelist empty to enable in all apps; add specific apps (e.g., CLIPStudioPaint) so hotkeys type normally in other programs.
+5. "CSP Tools" tab: Binding Manager, Shortcut Conflict Check, and CSP Backup / Restore.
+6. Click "Save & Apply" after making changes.
+7. Click any empty sector label box to open the CSP Function Library and fill that sector directly
+   (reuses existing CSP shortcuts; generates complex combos for unbound menu commands/auto actions; uses right-hand letter keys YUIOPHJKLNM for tools and asks before replacing an occupied tool key).
+
+Settings are saved to PenRadial.json next to the executable (legacy PenRadial.ini files are migrated automatically).
+
+[Interface Language]
+Global tab -> Language:
+By default, the app follows your Windows UI language: zh-* -> Simplified Chinese, ja-* -> Japanese, fr-* -> French, en-* -> English, and all other languages -> Simplified Chinese.
+You can manually switch among 简体中文, 日本語, English, and Français. Selecting a language refreshes the interface immediately; click "Save & Apply" to save your choice in PenRadial.json so it overrides system detection on future launches.
+
+[Skins]
+Global tab -> Skin: Choose from Clear Sky Light, Deep Space Neon, Sketch Studio, and Black & Gold Minimal.
+Skins update the settings window, header illustration, controls, and radial wheel palette together.
+Keep the skins folder next to the executable so header illustrations load properly.
+
+[Bundled Fonts]
+Three SIL OFL 1.1 open-source fonts are bundled and require no system installation:
+- Noto Sans SC (Regular / Bold)
+- LXGW WenKai TC
+- Noto Serif SC (Regular / Bold)
+Select Follow Skin, Source Han Sans, LXGW WenKai, or Source Han Serif on the Global tab and click Save & Apply.
+Keep the fonts, skins, and i18n folders together with the executable when moving the app; missing fonts fall back automatically to system fonts.
+
+[Sync to CSP]
+Save and close CSP first, adjust your wheels, then click "Save & Sync to CSP" on the Global tab.
+Bound sector shortcuts are written to CSP's active workspace (.spws under %APPDATA%\CELSYSUserData\...\WorkSpace\) as well as the startup shortcut file CSP reads on launch.
+Reopen CSP to apply. If shortcuts do not appear, open CSP menu Window -> Workspace -> Reload current workspace, confirm Shortcut Settings is checked, and click OK.
+
+[Auto-Complete Shortcuts]
+Global tab -> "Auto-Complete Shortcuts":
+Scans unbound wheel sectors and matches them by label or shortcut.
+- If CSP already has a shortcut for the function, binds the sector to it.
+- If not: generates a free complex combo for menu commands/auto actions and writes it to CSP; for tools (which only support single keys in CSP), assigns a free right-hand letter key (YUIOPHJKLNM) or prompts before replacing an existing tool's key. Keys already used on your wheels, left-hand letters, and digits are never touched.
+Supports all 925 CSP menu commands, auto actions, built-in tools, and top-level tool groups from CSP's current tool palette. Always save and close CSP before generating new shortcuts.
+
+[Reverse Shortcut Lookup]
+Leave a sector's label blank, enter or record a shortcut, and click "Auto-Complete Shortcuts" (or record directly with an empty label) to reverse-look up the CSP function name and fill the label automatically. Existing labels are never overwritten.
+
+[CSP Function Library]
+Global tab -> "CSP Function Library…": Lists Auto Actions, Tools, and all 925 CSP menu commands.
+- Filter by Type (All / Auto Action / Tool / Menu Command), hierarchical Category, or Search (by localized name, original name, category, or command ID).
+- After adding or removing tools in CSP, click "Refresh Tools" at the bottom (save and exit CSP once first if a new tool isn't listed yet).
+- Clicking an empty sector label on the Wheel tab opens the same library in single-select mode ("Fill Current Sector").
+
+[Binding Manager]
+CSP Tools tab -> "Binding Manager…": Inspects which CSP function each sector is bound to and lets you unbind selected sectors (wheel side only; CSP is not modified). Displays a warning if a sector's label looks like a different function.
+
+[Shortcut Conflict Check]
+CSP Tools tab -> "Check Shortcut Conflicts": Read-only check for duplicate sector shortcuts, wheel hotkey collisions, ambiguous CSP shortcuts, binding mismatches, and reserved Windows keys, with free shortcut examples.
+
+[CSP Backup / Restore]
+CSP Tools tab -> "CSP Backup / Restore…":
+- Every automatic write to CSP creates a timestamped workspace backup (newest on top).
+- Restore any selected backup or click "Restore Latest Backup".
+- Always save and close CSP before restoring. A safety copy is saved before overwriting, and only CSP's workspace is restored (your wheel config stays intact).
+Backup directory: %LOCALAPPDATA%\歪的魔幻轮盘\CspBackup
+
+[Flip Horizontal]
+Default sector 1 sends Ctrl+Alt+Shift+F9 (CSP: View -> Flip Horizontal). Use "Save & Sync to CSP" if your CSP workspace uses a different key.
+
+[Notes]
+- Wheel hotkeys are registered globally and must be unique across wheels.
+- Modifier combinations (Ctrl/Alt) are recommended over single keys.
+- While the wheel is open, W/E/D/C/X/Z/A/Q select the 8 directions. Using one of them as a wheel hotkey makes it toggle-only and unavailable as a direction key for that wheel.
+- Esc closes the wheel.
+- If Windows SmartScreen appears on first launch, click "More info -> Run anyway".
+
+[Built-In Tutorials]
+- Click "Tutorial Index" at the bottom of Settings for all topics, pitfalls, and examples.
+- Hover over any control for 2 seconds for an inline tip.
+
+[1-Click Config Presets & Export/Import Packages]
+- Config Presets: Create, rename, and delete multiple presets (e.g., Inking, Coloring) at the top-left of the Wheels tab.
+  Each preset holds its own set of wheels and hotkeys; switch in one click from the dropdown or tray menu -> Switch Preset.
+- Export/Import Package: Click "Export Package..." to save all presets (or just the active preset), shortcuts, CSP bindings,
+  and global settings into a single .wheelpkg file. Click "Import Package..." on another PC to append as new presets or replace.
+
+[Updates & Other Utility Software]
+- Waijiang Magic Wheel updates: https://github.com/wsmswjy/waijiang-magic-wheel
+- Author GitHub (updates & other tools): https://github.com/wsmswjy
+- Bug report email: wsmswjy@qq.com
+
+[Credits]
+Waijiang & DeepSeek
+- Waijiang: concept, testing, and iterative feedback.
+- DeepSeek: code, UI design, and testing.

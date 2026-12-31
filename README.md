@@ -16,6 +16,8 @@ Windows 上的圆盘快捷键工具，和 CLIP STUDIO PAINT 的快捷键工作�
 ## 功能
 
 - 多个圆盘、每个圆盘独立的呼出热键和 8 个扇区。
+- **配置方案一键切换**：支持建立多套配置方案（如配置 1、配置 2），在设置页或系统托盘右键菜单里一键切换整组轮盘。
+- **配置包导出 / 导入（`.wheelpkg`）**：可将全部配置方案、轮盘快捷键、CSP 绑定与全局设置导出为单个配置包，直接导入到另一台电脑，或以追加模式合并为新配置方案。
 - 按住 / 切换两种呼出模式；只轻点热键时按原按键放行。
 - 程序白名单：只在指定程序里弹出圆盘，其他软件里圆盘热键会正常输入。
 - 和 CSP 联动：读取当前工作区、绑定已有快捷键、为没有快捷键的菜单命令/自动动作生成复杂组合键、同步圆盘扇区快捷键；工具自动生成时只从字母键盘右半边（YUIOPHJKLNM）挑单键，右侧键已被别的工具占用时会先询问是否替换并说明原功能。
@@ -66,6 +68,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build_release.ps1
 - 程序代码采用 [MIT 许可证](LICENSE)。
 - 内置字体采用 SIL Open Font License 1.1，许可见 [fonts/FONTS.md](fonts/FONTS.md) 和 `fonts/OFL-*.txt`。
 - 皮肤标题区的 AI 插画来源见 [skins/CREDITS.txt](skins/CREDITS.txt)。
+
+## 更新与其他辅助软件
+
+- **歪的魔幻轮盘更新地址**：[https://github.com/wsmswjy/waijiang-magic-wheel](https://github.com/wsmswjy/waijiang-magic-wheel)
+- **作者 GitHub 主页（更多辅助软件）**：[https://github.com/wsmswjy](https://github.com/wsmswjy)
+- **Bug 反馈邮箱**：[wsmswjy@qq.com](mailto:wsmswjy@qq.com)
 
 ## 制作者
 

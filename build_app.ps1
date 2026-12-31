@@ -17,10 +17,16 @@ if (-not (Test-Path $csc)) { throw "csc.exe not found. Install .NET Framework 4.
 New-Item -ItemType Directory $OutputDir -Force | Out-Null
 New-Item -ItemType Directory (Join-Path $OutputDir "fonts") -Force | Out-Null
 New-Item -ItemType Directory (Join-Path $OutputDir "skins") -Force | Out-Null
+New-Item -ItemType Directory (Join-Path $OutputDir "i18n") -Force | Out-Null
+New-Item -ItemType Directory (Join-Path $OutputDir "docs") -Force | Out-Null
 
 Copy-Item (Join-Path $root "fonts\*") (Join-Path $OutputDir "fonts") -Recurse -Force
 Copy-Item (Join-Path $root "skins\*") (Join-Path $OutputDir "skins") -Recurse -Force
+if (Test-Path (Join-Path $root "i18n")) {
+    Copy-Item (Join-Path $root "i18n\*.json") (Join-Path $OutputDir "i18n") -Force
+}
 Copy-Item (Join-Path $root "docs\使用说明.txt") (Join-Path $OutputDir "使用说明.txt") -Force
+Copy-Item (Join-Path $root "docs\*.txt") (Join-Path $OutputDir "docs") -Force
 Copy-Item (Join-Path $root "LICENSE") (Join-Path $OutputDir "LICENSE") -Force
 
 $outExe = Join-Path $OutputDir "歪的魔幻轮盘.exe"

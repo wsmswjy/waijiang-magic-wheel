@@ -30,13 +30,16 @@ namespace PenRadial
         static readonly List<string> registered = new List<string>();
         static bool initTried;
 
-        public static readonly string[] FontChoiceNames =
+        public static string[] GetFontChoiceNames()
         {
-            "跟随皮肤",
-            "思源黑体",
-            "霞鹜文楷",
-            "思源宋体"
-        };
+            return new string[]
+            {
+                L10n.T("font.auto"),
+                L10n.T("font.sans"),
+                L10n.T("font.wenkai"),
+                L10n.T("font.serif")
+            };
+        }
         static readonly string[] FontChoiceIds = { "auto", "sans", "wenkai", "serif" };
 
         public static string NormalizeFontId(string id)
@@ -78,9 +81,11 @@ namespace PenRadial
         {
             get
             {
-                if (!Ready) return "使用系统字体";
-                return "已加载内置字体：" + (notoSans != null ? "黑体 " : "") +
-                       (wenKai != null ? "文楷 " : "") + (notoSerif != null ? "宋体" : "");
+                if (!Ready) return L10n.T("font.statusSystem");
+                string loaded = (notoSans != null ? L10n.T("font.shortSans") : "") +
+                                (wenKai != null ? L10n.T("font.shortWenkai") : "") +
+                                (notoSerif != null ? L10n.T("font.shortSerif") : "");
+                return L10n.F("font.statusLoaded", loaded);
             }
         }
 

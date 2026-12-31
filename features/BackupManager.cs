@@ -10,7 +10,7 @@ namespace PenRadial
 {
     public class CspBackupDialog : Form
     {
-        const string EmptyHint = "还没有备份；只有自动写入过 CSP 快捷键后才会产生备份。";
+        
         static readonly string[] TimestampFormats = { "yyyyMMdd-HHmmss", "yyyyMMdd-HHmmss-fff" };
 
         ListBox list;
@@ -30,15 +30,14 @@ namespace PenRadial
             {
                 string when = When.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
                 if (HasMilliseconds) when += "." + Timestamp.Substring(16);
-                return when + "    主文件：" + (MainPath != null ? "有" : "无") +
-                       "    Modified 副本：" + (ModifiedPath != null ? "有" : "无");
+                return L10n.F("backup.rowFormat", when, MainPath != null ? L10n.T("common.yes") : L10n.T("common.no"), ModifiedPath != null ? L10n.T("common.yes") : L10n.T("common.no"));
             }
         }
 
         public CspBackupDialog(SettingsForm owner)
         {
             Owner = owner;
-            Text = "CSP 备份/还原";
+            Text = L10n.T("backup.title");
             Font = new Font("Microsoft YaHei UI", 9f);
             ClientSize = new Size(720, 480);
             StartPosition = FormStartPosition.CenterParent;
@@ -57,32 +56,34 @@ namespace PenRadial
 
             emptyLabel = new SkinEmptyLabel();
             emptyLabel.SetBounds(20, 94, 680, 314);
-            emptyLabel.Text = EmptyHint;
+            emptyLabel.Text = L10n.T("backup.emptyHint");
             emptyLabel.TextAlign = ContentAlignment.MiddleCenter;
             emptyLabel.Visible = false;
             Controls.Add(emptyLabel);
             emptyLabel.BringToFront();
 
             Button refreshBtn = new SkinButton();
-            refreshBtn.Text = "刷新";
+            refreshBtn.Text = L10n.T("common.refresh");
             refreshBtn.SetBounds(20, 424, 90, 32);
             refreshBtn.Click += delegate { ReloadList(); };
             Controls.Add(refreshBtn);
 
             Button restoreBtn = new SkinButton();
-            restoreBtn.Text = "恢复选中备份";
-            restoreBtn.SetBounds(120, 424, 150, 32);
+            restoreBtn.Text = L10n.T("backup.btnRestore");
+            restoreBtn.Tag = "primary";
+            restoreBtn.SetBounds(118, 424, 185, 32);
             restoreBtn.Click += delegate { RestoreSelected(); };
             Controls.Add(restoreBtn);
 
             Button latestBtn = new SkinButton();
-            latestBtn.Text = "一键恢复最新备份";
-            latestBtn.SetBounds(280, 424, 150, 32);
+            latestBtn.Text = L10n.T("backup.btnRestoreLatest");
+            latestBtn.Tag = "primary";
+            latestBtn.SetBounds(313, 424, 215, 32);
             latestBtn.Click += delegate
             {
                 if (list.Items.Count == 0)
                 {
-                    MessageBox.Show("还没有备份。", "CSP 备份/还原", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(L10n.T("backup.noBackup"), L10n.T("backup.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
                 list.SelectedIndex = 0;
@@ -91,7 +92,7 @@ namespace PenRadial
             Controls.Add(latestBtn);
 
             Button closeBtn = new SkinButton();
-            closeBtn.Text = "关闭";
+            closeBtn.Text = L10n.T("common.close");
             closeBtn.SetBounds(610, 424, 90, 32);
             closeBtn.Click += delegate { Close(); };
             Controls.Add(closeBtn);
@@ -142,16 +143,14 @@ namespace PenRadial
                 string backDir = BackupDir;
                 if (string.IsNullOrEmpty(file))
                 {
-                    info.Text = "当前 CSP 工作区：未找到\n备份目录：" + backDir +
+                    info.Text = L10n.F("backup.infoNotFound", backDir) +
                                 (string.IsNullOrEmpty(err) ? "" : "\n" + err);
                 }
                 else
                 {
                     loadedFile = file;
                     string display = string.IsNullOrEmpty(wsName) ? file : wsName + "（" + file + "）";
-                    info.Text = "当前 CSP 工作区：" + display +
-                                "\n备份目录：" + backDir +
-                                "\n备份由歪的魔幻轮盘写入 CSP 快捷键时自动生成；最新备份在最上面。这里只还原 CSP 工作区。" +
+                    info.Text = L10n.F("backup.infoFound", display, backDir) +
                                 (string.IsNullOrEmpty(err) ? "" : "\n" + err);
                     try
                     {
@@ -160,7 +159,7 @@ namespace PenRadial
                     }
                     catch (Exception ex)
                     {
-                        info.Text += "\n读取备份失败：" + ex.Message;
+                        info.Text += L10n.F("backup.readFailed", ex.Message);
                     }
                 }
 
@@ -230,13 +229,13 @@ namespace PenRadial
             BackupGroup g = list.SelectedItem as BackupGroup;
             if (g == null)
             {
-                MessageBox.Show("请先在列表中选中要恢复的备份。", "CSP 备份/还原",
+                MessageBox.Show(L10n.T("backup.selectFirst"), L10n.T("backup.title"),
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (g.MainPath == null)
             {
-                MessageBox.Show("选中的备份没有主工作区文件（只有 Modified 副本），无法恢复。", "CSP 备份/还原",
+                MessageBox.Show(L10n.T("backup.noMainFile"), L10n.T("backup.title"),
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -255,38 +254,35 @@ namespace PenRadial
             if (string.IsNullOrEmpty(file))
             {
                 ReloadList();
-                MessageBox.Show("找不到 CSP 当前工作区，无法恢复。" +
-                    (string.IsNullOrEmpty(err) ? "" : "\n" + err), "CSP 备份/还原",
+                MessageBox.Show(L10n.T("backup.wsNotFound") +
+                    (string.IsNullOrEmpty(err) ? "" : "\n" + err), L10n.T("backup.title"),
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             if (!string.Equals(loadedFile, file, StringComparison.OrdinalIgnoreCase))
             {
                 ReloadList();
-                MessageBox.Show("CSP 当前工作区已经变化，列表已刷新；请重新选择备份后再恢复。", "CSP 备份/还原",
+                MessageBox.Show(L10n.T("backup.wsChanged"), L10n.T("backup.title"),
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
             if (CspWorkspace.IsCspRunning())
             {
-                MessageBox.Show("请先在 CSP 里保存并关闭 CSP，然后再恢复备份；本次没有执行恢复。\n" +
-                    "（CSP 运行时恢复的内容可能被它退出时覆盖。）", "歪的魔幻轮盘",
+                MessageBox.Show(L10n.T("backup.cspRunning"), L10n.T("app.name"),
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             string summary = g.ToString();
             DialogResult confirm = MessageBox.Show(
-                "确定要用选中的备份覆盖当前 CSP 工作区吗？\n\n" + summary +
-                "\n\n恢复会覆盖当前 CSP 工作区，并且需要重新打开 CSP 才能生效。\n" +
-                "只还原 CSP 工作区，圆盘配置不会回退。",
-                "确认恢复", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                L10n.F("backup.confirmBody", summary),
+                L10n.T("backup.confirmTitle"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (confirm != DialogResult.Yes) return;
 
             if (CspWorkspace.IsCspRunning())
             {
-                MessageBox.Show("检测到 CSP 正在运行，请先保存并关闭 CSP 后再恢复；本次没有执行恢复。", "歪的魔幻轮盘",
+                MessageBox.Show(L10n.T("backup.cspRunning2"), L10n.T("app.name"),
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -295,14 +291,14 @@ namespace PenRadial
             {
                 if (!File.Exists(g.MainPath))
                 {
-                    MessageBox.Show("选中的主工作区备份文件已不存在：\n" + g.MainPath, "CSP 备份/还原",
+                    MessageBox.Show(L10n.F("backup.mainMissing", g.MainPath), L10n.T("backup.title"),
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     ReloadList();
                     return;
                 }
                 if (g.ModifiedPath != null && !File.Exists(g.ModifiedPath))
                 {
-                    MessageBox.Show("选中的 Modified 副本备份文件已不存在：\n" + g.ModifiedPath, "CSP 备份/还原",
+                    MessageBox.Show(L10n.F("backup.modMissing", g.ModifiedPath), L10n.T("backup.title"),
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     ReloadList();
                     return;
@@ -330,15 +326,13 @@ namespace PenRadial
                     File.Copy(g.ModifiedPath, modTarget, true);
                 }
 
-                MessageBox.Show("已恢复 CSP 工作区「" + wsName + "」。\n\n" +
-                    "只还原了 CSP 工作区，圆盘配置不会回退。\n" +
-                    "请重新打开 CSP 工作区使恢复生效。", "CSP 备份/还原",
+                MessageBox.Show(L10n.F("backup.restored", wsName), L10n.T("backup.title"),
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 ReloadList();
             }
             catch (Exception ex)
             {
-                MessageBox.Show("恢复失败：" + ex.Message, "CSP 备份/还原",
+                MessageBox.Show(L10n.F("backup.restoreFailed", ex.Message), L10n.T("backup.title"),
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
@@ -354,7 +348,7 @@ namespace PenRadial
                 File.Copy(source, dest, false);
                 return;
             }
-            throw new IOException("无法创建安全副本：同名文件过多");
+            throw new IOException(L10n.T("backup.safetyCopyFailed"));
         }
     }
 }

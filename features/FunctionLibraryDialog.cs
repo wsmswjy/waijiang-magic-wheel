@@ -20,6 +20,21 @@ namespace PenRadial
         int targetProfileIndex = -1;
         int targetItemIndex = -1;
 
+        class CategoryOption
+        {
+            public string Canonical;
+            public string Display;
+            public CategoryOption(string canonical, string display)
+            {
+                Canonical = canonical;
+                Display = display;
+            }
+            public override string ToString()
+            {
+                return Display;
+            }
+        }
+
         class Entry
         {
             public CspFunction Func;
@@ -31,13 +46,13 @@ namespace PenRadial
 
             public override string ToString()
             {
-                string sc = (HasShortcut && !string.IsNullOrEmpty(Shortcut)) ? Shortcut : "未设置";
-                string wheel = string.IsNullOrEmpty(Wheel) ? "未绑定" : Wheel;
-                string category = string.IsNullOrEmpty(Func.Category)
+                string sc = (HasShortcut && !string.IsNullOrEmpty(Shortcut)) ? Shortcut : L10n.T("common.notSet");
+                string wheel = string.IsNullOrEmpty(Wheel) ? L10n.T("common.unbound") : Wheel;
+                string locCat = L10n.CommandCategory(Func);
+                string category = string.IsNullOrEmpty(locCat)
                     ? KindLabel(Func.Kind)
-                    : Func.Category.Replace("/", " › ");
-                return "[" + category + "] " + Func.Name +
-                       "    快捷键: " + sc + "    圆盘: " + wheel;
+                    : locCat.Replace(" / ", " › ").Replace("/", " › ");
+                return L10n.F("lib.entryFormat", category, L10n.CommandName(Func), sc, wheel);
             }
         }
 
@@ -62,8 +77,8 @@ namespace PenRadial
             this.targetProfileIndex = targetProfileIndex;
             this.targetItemIndex = targetItemIndex;
             bool targetMode = IsTargetMode();
-            Text = targetMode ? "选择 CSP 功能（填入空扇区）" : "CSP 功能库";
-            ClientSize = new Size(780, 560);
+            Text = targetMode ? L10n.T("lib.titleTarget") : L10n.T("lib.titleNormal");
+            ClientSize = new Size(820, 570);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -71,38 +86,38 @@ namespace PenRadial
             ShowInTaskbar = false;
 
             Label filterLabel = new Label();
-            filterLabel.Text = "类型：";
-            filterLabel.SetBounds(20, 14, 44, 22);
+            filterLabel.Text = L10n.T("lib.typeLabel");
+            filterLabel.SetBounds(16, 14, 52, 22);
             Controls.Add(filterLabel);
 
-            typeFilter = SkinFields.MakeComboBox(this, 66, 10, 130, 26);
+            typeFilter = SkinFields.MakeComboBox(this, 70, 10, 134, 26);
             typeFilter.DropDownStyle = ComboBoxStyle.DropDownList;
-            typeFilter.Items.Add("全部");
-            typeFilter.Items.Add("自动动作");
-            typeFilter.Items.Add("工具");
-            typeFilter.Items.Add("菜单命令");
+            typeFilter.Items.Add(L10n.T("lib.typeAll"));
+            typeFilter.Items.Add(L10n.T("lib.typeAuto"));
+            typeFilter.Items.Add(L10n.T("lib.typeTool"));
+            typeFilter.Items.Add(L10n.T("lib.typeMenu"));
             typeFilter.SelectedIndex = 0;
 
             Label categoryLabel = new Label();
-            categoryLabel.Text = "分类：";
-            categoryLabel.SetBounds(205, 14, 44, 22);
+            categoryLabel.Text = L10n.T("lib.catLabel");
+            categoryLabel.SetBounds(212, 14, 72, 22);
             Controls.Add(categoryLabel);
 
-            categoryFilter = SkinFields.MakeComboBox(this, 253, 10, 265, 26);
+            categoryFilter = SkinFields.MakeComboBox(this, 286, 10, 250, 26);
             categoryFilter.DropDownStyle = ComboBoxStyle.DropDownList;
-            categoryFilter.Items.Add("全部分类");
+            categoryFilter.Items.Add(new CategoryOption("", L10n.T("lib.catAll")));
             categoryFilter.SelectedIndex = 0;
 
             Label searchLabel = new Label();
-            searchLabel.Text = "搜索：";
-            searchLabel.SetBounds(528, 14, 44, 22);
+            searchLabel.Text = L10n.T("lib.searchLabel");
+            searchLabel.SetBounds(544, 14, 74, 22);
             Controls.Add(searchLabel);
 
-            searchBox = SkinFields.MakeTextBox(this, 576, 10, 184, 26);
+            searchBox = SkinFields.MakeTextBox(this, 620, 10, 180, 26);
             searchBox.Text = "";
 
             Label multiHint = new Label();
-            multiHint.Text = targetMode ? "点选一个功能，再点「填入当前扇区」" : "可按住 Ctrl / Shift 多选";
+            multiHint.Text = targetMode ? L10n.T("lib.hintTarget") : L10n.T("lib.hintMulti");
             multiHint.ForeColor = Color.DimGray;
             multiHint.TextAlign = ContentAlignment.MiddleRight;
             multiHint.SetBounds(400, 14, 360, 22);
@@ -110,46 +125,45 @@ namespace PenRadial
             Controls.Add(multiHint);
 
             info = new Label();
-            info.SetBounds(20, 44, 740, targetMode ? 52 : 34);
+            info.SetBounds(20, 44, 780, targetMode ? 52 : 34);
             info.ForeColor = Color.DimGray;
             info.Text = "";
             Controls.Add(info);
 
-            list = SkinFields.MakeListBox(this, 20, targetMode ? 100 : 82, 740, targetMode ? 318 : 336);
+            list = SkinFields.MakeListBox(this, 20, targetMode ? 100 : 82, 780, targetMode ? 318 : 336);
             list.SelectionMode = targetMode ? SelectionMode.One : SelectionMode.MultiExtended;
             list.HorizontalScrollbar = true;
 
             wheelChk = new SkinCheckBox();
-            wheelChk.Text = targetMode ? "填入当前空扇区（固定目标）" : "同时放进圆盘（优先使用同名的未绑定扇区，否则用第一个空扇区）";
+            wheelChk.Text = targetMode ? L10n.T("lib.wheelChkTarget") : L10n.T("lib.wheelChkNormal");
             wheelChk.Checked = true;
             wheelChk.Enabled = !targetMode;
-            wheelChk.SetBounds(20, 428, 740, 24);
+            wheelChk.SetBounds(20, 428, 780, 24);
             Controls.Add(wheelChk);
 
             Button applyBtn = new SkinButton();
-            applyBtn.Text = targetMode ? "填入当前扇区" : "应用所选功能";
-            applyBtn.SetBounds(20, 464, 200, 34);
+            applyBtn.Text = targetMode ? L10n.T("lib.btnTarget") : L10n.T("lib.btnApply");
+            applyBtn.Tag = "primary";
+            applyBtn.SetBounds(20, 464, 225, 34);
             applyBtn.Click += delegate { ApplySelected(); };
             Controls.Add(applyBtn);
 
             Button refreshBtn = new SkinButton();
-            refreshBtn.Text = "刷新工具列表";
-            refreshBtn.SetBounds(230, 464, 130, 34);
+            refreshBtn.Text = L10n.T("lib.btnRefreshTools");
+            refreshBtn.SetBounds(255, 464, 175, 34);
             refreshBtn.Click += delegate { ReloadList(); };
             Controls.Add(refreshBtn);
 
             Button closeBtn = new SkinButton();
-            closeBtn.Text = "关闭";
-            closeBtn.SetBounds(670, 464, 90, 34);
+            closeBtn.Text = L10n.T("common.close");
+            closeBtn.SetBounds(710, 464, 90, 34);
             closeBtn.Click += delegate { Close(); };
             Controls.Add(closeBtn);
 
             Label footer = new Label();
-            footer.Text = targetMode
-                ? "点选功能再点「填入当前扇区」。已有快捷键沿用；菜单/自动动作才生成复杂组合键，工具只用右半边字母（YUIOPHJKLNM）单键，占用时会询问是否替换。\r\n新增/删除 CSP 工具后，点「刷新工具列表」重新读取。"
-                : "多选：已有快捷键只放进圆盘，不改 CSP；菜单/自动动作才生成复杂组合键，工具只用右半边字母（YUIOPHJKLNM）单键，占用时会询问是否替换。\r\n新增/删除 CSP 工具后，点「刷新工具列表」重新读取。";
+            footer.Text = targetMode ? L10n.T("lib.footerTarget") : L10n.T("lib.footerNormal");
             footer.ForeColor = Color.DimGray;
-            footer.SetBounds(20, 504, 740, 44);
+            footer.SetBounds(20, 504, 780, 54);
             Controls.Add(footer);
 
             typeFilter.SelectedIndexChanged += delegate
@@ -180,10 +194,10 @@ namespace PenRadial
 
         static string KindLabel(string kind)
         {
-            if (string.Equals(kind, "auto", StringComparison.OrdinalIgnoreCase)) return "自动动作";
-            if (string.Equals(kind, "tool", StringComparison.OrdinalIgnoreCase)) return "工具";
-            if (string.Equals(kind, "menu", StringComparison.OrdinalIgnoreCase)) return "菜单命令";
-            return string.IsNullOrEmpty(kind) ? "功能" : kind;
+            if (string.Equals(kind, "auto", StringComparison.OrdinalIgnoreCase)) return L10n.T("lib.typeAuto");
+            if (string.Equals(kind, "tool", StringComparison.OrdinalIgnoreCase)) return L10n.T("lib.typeTool");
+            if (string.Equals(kind, "menu", StringComparison.OrdinalIgnoreCase)) return L10n.T("lib.typeMenu");
+            return string.IsNullOrEmpty(kind) ? L10n.T("lib.typeFunc") : kind;
         }
 
         static int KindRank(string kind)
@@ -342,7 +356,7 @@ namespace PenRadial
 
         static void BindSectorItem(Item it, CspFunction f, string key, int mod, string combo, bool fillLabel)
         {
-            if (fillLabel) it.Label = f.Name;
+            if (fillLabel) it.Label = L10n.CommandName(f);
             it.Combo = combo;
             it.CspCommand = IsTool(f) ? f.ToolUuid : f.Command;
             it.CspType = IsTool(f) ? "tool" : f.Type;
@@ -426,13 +440,13 @@ namespace PenRadial
             StringBuilder sb = new StringBuilder();
             if (!string.IsNullOrEmpty(wsName))
             {
-                sb.Append("CSP 工作区：" + wsName + "（" + file + "）");
+                sb.Append(L10n.F("lib.wsFound", wsName, file));
             }
             else
             {
-                sb.Append("CSP 工作区：未读取到（" + (string.IsNullOrEmpty(rowsErr) ? "未知错误" : rowsErr) + "）");
+                sb.Append(L10n.F("lib.wsNotFound", string.IsNullOrEmpty(rowsErr) ? L10n.T("lib.unknownErr") : rowsErr));
             }
-            sb.Append("    共 " + allEntries.Count + " 个功能（自动动作 " + autoCount + "、工具 " + toolCount + "、菜单命令 " + menuCount + "）");
+            sb.Append(L10n.F("lib.countSummary", allEntries.Count, autoCount, toolCount, menuCount));
             if (!string.IsNullOrEmpty(buildErr)) sb.Append("\n" + buildErr);
             if (!string.IsNullOrEmpty(rowsErr) && !string.IsNullOrEmpty(wsName)) sb.Append("\n" + rowsErr);
             if (!string.IsNullOrEmpty(toolsErr)) sb.Append("\n" + toolsErr);
@@ -442,12 +456,11 @@ namespace PenRadial
                 if (TryGetTargetItem(profiles, out targetItem))
                 {
                     Profile targetProfile = profiles[targetProfileIndex];
-                    sb.Append("\n将填入：" + (string.IsNullOrEmpty(targetProfile.Name) ? "(未命名)" : targetProfile.Name) +
-                              " / 第 " + (targetItemIndex + 1) + " 扇区");
+                    sb.Append(L10n.F("lib.targetInfo", string.IsNullOrEmpty(targetProfile.Name) ? L10n.T("common.unnamed") : targetProfile.Name, targetItemIndex + 1));
                 }
                 else
                 {
-                    sb.Append("\n目标扇区不存在，请关闭后重新点击空白扇区。");
+                    sb.Append(L10n.T("lib.targetMissing"));
                 }
             }
             info.Text = sb.ToString();
@@ -468,8 +481,9 @@ namespace PenRadial
         string SelectedCategoryPath()
         {
             if (categoryFilter == null || categoryFilter.SelectedIndex <= 0) return "";
-            string text = Convert.ToString(categoryFilter.SelectedItem);
-            return text.Replace(" / ", "/");
+            CategoryOption opt = categoryFilter.SelectedItem as CategoryOption;
+            if (opt != null) return opt.Canonical ?? "";
+            return "";
         }
 
         void RebuildCategoryFilter()
@@ -497,8 +511,12 @@ namespace PenRadial
             try
             {
                 categoryFilter.Items.Clear();
-                categoryFilter.Items.Add("全部分类");
-                foreach (string path in paths) categoryFilter.Items.Add(path.Replace("/", " / "));
+                categoryFilter.Items.Add(new CategoryOption("", L10n.T("lib.catAll")));
+                foreach (string path in paths)
+                {
+                    string displayPath = L10n.CategoryPathDisplay(path.Replace("/", " / "));
+                    categoryFilter.Items.Add(new CategoryOption(path, displayPath));
+                }
             }
             finally
             {
@@ -508,10 +526,10 @@ namespace PenRadial
             int selected = 0;
             if (!string.IsNullOrEmpty(previous))
             {
-                string display = previous.Replace("/", " / ");
                 for (int i = 0; i < categoryFilter.Items.Count; i++)
                 {
-                    if (string.Equals(Convert.ToString(categoryFilter.Items[i]), display, StringComparison.Ordinal))
+                    CategoryOption opt = categoryFilter.Items[i] as CategoryOption;
+                    if (opt != null && string.Equals(opt.Canonical, previous, StringComparison.Ordinal))
                     {
                         selected = i;
                         break;
@@ -534,13 +552,20 @@ namespace PenRadial
         bool MatchesSearch(Entry e, string query)
         {
             CspFunction f = e.Func;
-            if (TextContains(f.Name, query) || TextContains(f.Category, query) || TextContains(f.Command, query)) return true;
+            if (TextContains(f.Name, query) || TextContains(L10n.CommandName(f), query) ||
+                TextContains(f.Category, query) || TextContains(L10n.CommandCategory(f), query) ||
+                TextContains(f.Command, query)) return true;
             if (f.Aliases != null)
             {
                 foreach (string alias in f.Aliases)
                 {
                     if (TextContains(alias, query)) return true;
                 }
+            }
+            List<string> locNames = L10n.AllLocalizedNames(f);
+            for (int i = 0; i < locNames.Count; i++)
+            {
+                if (TextContains(locNames[i], query)) return true;
             }
             return false;
         }
@@ -580,7 +605,7 @@ namespace PenRadial
         {
             if (list.SelectedIndices.Count == 0)
             {
-                MessageBox.Show("请先在列表里选中一个或多个功能。", "CSP 功能库", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(L10n.T("lib.selectFirst"), L10n.T("lib.titleNormal"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -598,13 +623,13 @@ namespace PenRadial
                 Item targetItem;
                 if (!TryGetTargetItem(profiles, out targetItem))
                 {
-                    MessageBox.Show("找不到要填入的扇区，请关闭后重新点击空白扇区。", "CSP 功能库",
+                    MessageBox.Show(L10n.T("lib.targetMissingMsg"), L10n.T("lib.titleNormal"),
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 if (!IsEmptyItem(targetItem))
                 {
-                    MessageBox.Show("这个扇区已经有内容了，请关闭后重新点击空白扇区。", "CSP 功能库",
+                    MessageBox.Show(L10n.T("lib.targetNotEmptyMsg"), L10n.T("lib.titleNormal"),
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
@@ -663,8 +688,8 @@ namespace PenRadial
             }
             if (needWrite && CspWorkspace.IsCspRunning())
             {
-                MessageBox.Show("检测到 CLIP STUDIO PAINT 正在运行。\n所选功能中有还没有 CSP 快捷键的项目，需要先写入 CSP。\n请先在 CSP 里保存文件并关闭 CSP，然后再点「应用所选功能」。\n本次没有写入任何内容。",
-                    "CSP 功能库", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(L10n.T("lib.cspRunning"),
+                    L10n.T("lib.titleNormal"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             if (needWrite)
@@ -672,8 +697,8 @@ namespace PenRadial
                 string backupMsg;
                 if (!CspWorkspace.BackupNow(null, out backupMsg))
                 {
-                    MessageBox.Show("没有写入 CSP：创建备份失败，已取消本次操作。\n" + backupMsg,
-                        "CSP 功能库", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(L10n.F("lib.backupFailed", backupMsg),
+                        L10n.T("lib.titleNormal"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
             }
@@ -690,7 +715,7 @@ namespace PenRadial
 
                 if (ai.Bound && !IsTargetMode())
                 {
-                    lines.Add(f.Name + "：已绑定到圆盘（" + ai.Wheel + "），跳过");
+                    lines.Add(L10n.F("lib.alreadyBound", L10n.CommandName(f), ai.Wheel));
                     skipped++;
                     continue;
                 }
@@ -709,7 +734,7 @@ namespace PenRadial
                     {
                         if (!FindEmptyTarget(profiles, out targetProfile, out targetItem))
                         {
-                            lines.Add(f.Name + "：没有空扇区，已跳过（未写入 CSP）");
+                            lines.Add(L10n.F("lib.noEmptySector", L10n.CommandName(f)));
                             skipped++;
                             continue;
                         }
@@ -721,14 +746,14 @@ namespace PenRadial
                 {
                     if (targetItem == null)
                     {
-                        lines.Add(f.Name + "：已有 CSP 快捷键 " + ai.ShortcutText + "，但未勾选“同时放进圆盘”，未占用圆盘");
+                        lines.Add(L10n.F("lib.hasShortcutNotAdded", L10n.CommandName(f), ai.ShortcutText));
                         skipped++;
                         continue;
                     }
                     string existingCombo = IsTool(f) ? ai.Key : ai.ShortcutText;
                     BindSectorItem(targetItem, f, ai.Key, ai.Mod, existingCombo, fillLabel);
                     processed++;
-                    lines.Add(f.Name + " → " + existingCombo + "（已放进圆盘，沿用现有 CSP 快捷键）");
+                    lines.Add(L10n.F("lib.reusedShortcut", L10n.CommandName(f), existingCombo));
                     continue;
                 }
 
@@ -745,7 +770,7 @@ namespace PenRadial
                     CspWorkspace.ToolKeyChoice choice = CspWorkspace.FindRightHandToolKeyChoice(profiles, extraTool, null, out choiceErr);
                     if (choice == null)
                     {
-                        lines.Add(f.Name + "：字母键盘右半边（YUIOPHJKLNM）没有可用单键（都跟圆盘冲突，或本次已分配完），已跳过。");
+                        lines.Add(L10n.F("lib.noRightKey", L10n.CommandName(f)));
                         hadError = true;
                         skipped++;
                         continue;
@@ -753,11 +778,10 @@ namespace PenRadial
                     key = choice.Key;
                     if (!choice.IsFree)
                     {
-                        string prompt = "「" + choice.Key + "」已经被 CSP 的「" + choice.OwnerText + "」使用。\n\n要把 " +
-                                        choice.Key + " 替换给工具「" + f.Name + "」吗？\n替换后「" + choice.OwnerText + "」会失去这个快捷键。";
-                        if (MessageBox.Show(prompt, "替换工具快捷键", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                        string prompt = L10n.F("lib.replaceToolPrompt", choice.Key, choice.OwnerText, L10n.CommandName(f));
+                        if (MessageBox.Show(prompt, L10n.T("lib.replaceToolTitle"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                         {
-                            lines.Add(f.Name + "：未替换已占用的 " + choice.Key + "（原属 " + choice.OwnerText + "），已跳过");
+                            lines.Add(L10n.F("lib.replaceToolSkipped", L10n.CommandName(f), choice.Key, choice.OwnerText));
                             skipped++;
                             continue;
                         }
@@ -771,7 +795,7 @@ namespace PenRadial
                             skipped++;
                             continue;
                         }
-                        lines.Add("已把 " + key + " 从「" + choice.OwnerText + "」替换给「" + f.Name + "」");
+                        lines.Add(L10n.F("lib.replaceToolDone", key, choice.OwnerText, L10n.CommandName(f)));
                     }
                     else
                     {
@@ -791,7 +815,7 @@ namespace PenRadial
                 {
                     if (!CspWorkspace.FindFreeCombo(profiles, extraMenu, null, out combo, out key, out mod))
                     {
-                        lines.Add(f.Name + "：没有空闲组合键，已跳过");
+                        lines.Add(L10n.F("lib.noFreeCombo", L10n.CommandName(f)));
                         hadError = true;
                         skipped++;
                         continue;
@@ -811,11 +835,11 @@ namespace PenRadial
                 if (targetItem != null)
                 {
                     BindSectorItem(targetItem, f, key, mod, combo, fillLabel);
-                    lines.Add(f.Name + " → " + combo + "（已写入 CSP 并放进圆盘）");
+                    lines.Add(L10n.F("lib.writtenAndBound", L10n.CommandName(f), combo));
                 }
                 else
                 {
-                    lines.Add(f.Name + " → " + combo + "（已写入 CSP，未占用圆盘）");
+                    lines.Add(L10n.F("lib.writtenOnly", L10n.CommandName(f), combo));
                 }
             }
 
@@ -824,19 +848,19 @@ namespace PenRadial
                 string saveErr;
                 if (!owner.SaveWorkingConfig(out saveErr))
                 {
-                    lines.Add("保存圆盘设置失败：" + saveErr);
+                    lines.Add(L10n.F("lib.saveFailed", saveErr));
                     hadError = true;
                 }
             }
 
             StringBuilder sb = new StringBuilder();
-            sb.Append("已处理 " + processed + " 个功能");
-            if (generated > 0) sb.Append("，其中 " + generated + " 个生成了新的 CSP 快捷键");
+            sb.Append(L10n.F("lib.doneBase", processed));
+            if (generated > 0) sb.Append(L10n.F("lib.doneGen", generated));
             sb.Append("。");
-            if (skipped > 0) sb.Append("跳过 " + skipped + " 个。");
+            if (skipped > 0) sb.Append(L10n.F("lib.doneSkip", skipped));
             if (lines.Count > 0) sb.Append("\n\n" + string.Join("\n", lines.ToArray()));
-            if (generated > 0) sb.Append("\n\n已自动写入 CSP 当前快捷键文件；请重新打开 CSP 使新快捷键生效。如没出现，再在 CSP 里重新读取当前工作区。");
-            MessageBox.Show(sb.ToString(), "CSP 功能库", MessageBoxButtons.OK,
+            if (generated > 0) sb.Append(L10n.T("lib.doneReopen"));
+            MessageBox.Show(sb.ToString(), L10n.T("lib.titleNormal"), MessageBoxButtons.OK,
                 hadError ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
 
             if (IsTargetMode() && processed > 0)

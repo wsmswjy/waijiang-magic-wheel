@@ -1,0 +1,31 @@
+Roue Magique Waijiang · Pièges fréquents et points clés
+
+Au premier démarrage, les Paramètres affichent un guide unique. Pour le revoir à tout moment, cliquez sur « Index du tutoriel ».
+En haut de l'index sont épinglés « Actions nécessitant de fermer CSP d'abord » et « Importer / changer d'espace de travail CSP ».
+
+[Pièges les plus fréquents]
+1. Mode Maintien : maintenez le raccourci -> pointez un secteur -> relâchez pour exécuter. Relâcher au centre ou cliquer au centre annule.
+   Un appui bref n'ouvre pas la roue et laisse passer la touche d'origine.
+   Les touches directionnelles exécutent directement : W Haut, E Haut-Droite, D Droite, C Bas-Droite, X Bas, Z Bas-Gauche, A Gauche, Q Haut-Gauche.
+2. Mode Bascule : appuyez une fois pour afficher, réappuyez sur le même raccourci pour masquer ; cliquez au centre pour annuler.
+3. Seul un clic sur un libellé vide ouvre la Bibliothèque de fonctions CSP ; un libellé déjà rempli passe en édition et n'est jamais écrasé par la recherche inverse.
+4. Liste blanche vide = toutes les applications. Une fois remplie, les raccourcis ne s'activent que dans les applications listées.
+5. Fermer la fenêtre Paramètres la réduit dans la zone de notification ; cliquez sur « Quitter l'app » pour arrêter les raccourcis.
+6. Cliquez toujours sur « Enregistrer et appliquer » après vos réglages. Si un raccourci ne répond pas, vérifiez la barre des tâches, la liste blanche et les conflits.
+7. Police et Langue se trouvent dans l'onglet Général. Choisir une langue rafraîchit l'interface immédiatement ; cliquez sur « Enregistrer et appliquer » pour la mémoriser.
+
+[Points délicats avec CSP]
+1. Enregistrez et fermez toujours CSP avant de synchroniser, générer de nouveaux raccourcis ou restaurer une sauvegarde (y compris via la bibliothèque ou l'auto-complétion).
+2. « Auto-compléter les raccourcis » identifie les fonctions par libellé/raccourci et lie un raccourci existant ou généré.
+   « Enregistrer et synchroniser vers CSP » n'écrit dans CSP que les secteurs déjà liés.
+3. La recherche inverse ne remplit le libellé que s'il est vide et qu'un raccourci est renseigné.
+4. Sauvegarde / Restauration CSP ne rétablit que l'espace de travail CSP sans toucher à vos roues ; fermez CSP avant de restaurer.
+
+[Installation / Conservation des anciens réglages]
+- Utilisez l'installeur pour mettre à jour : il détecte l'ancien dossier et conserve vos paramètres.
+- S'il ne le trouve pas automatiquement, sélectionnez l'ancien dossier manuellement.
+- Si l'ancienne version n'a jamais enregistré de configuration, rien n'est à migrer.
+
+[Crédits]
+Waijiang & DeepSeek
+Waijiang : conception, essais et retours ; DeepSeek : code, interface et tests.

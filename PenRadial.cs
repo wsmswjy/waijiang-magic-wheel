@@ -144,12 +144,15 @@ namespace PenRadial
         public bool LightTheme { get; set; }
         public string Skin { get; set; }
         public string Font { get; set; }
+        public string Language { get; set; }
         public bool TutorialSeen { get; set; }
         public bool ToggleMode { get; set; }
         public bool ReleaseApply { get; set; }
         public int Radius { get; set; }
         public double Opacity { get; set; }
         public List<Profile> Profiles { get; set; }
+        public List<ConfigPreset> Presets { get; set; }
+        public int ActivePreset { get; set; }
 
         public Config()
         {
@@ -157,37 +160,35 @@ namespace PenRadial
             LightTheme = true;
             Skin = "light";
             Font = "auto";
+            Language = "";
             ReleaseApply = true;
             Radius = 170;
             Opacity = 0.93;
             Profiles = new List<Profile>();
+            Presets = new List<ConfigPreset>();
+            ActivePreset = 0;
         }
 
         public static Profile CreateDefaultProfile()
         {
             Profile p = new Profile();
-            p.Name = "默认圆盘";
+            p.Name = L10n.T("default.profileName");
             p.Hotkey = "Ctrl+Alt+Space";
-            p.Items[0] = new Item("镜像翻转", "Ctrl+Alt+Shift+F9");
-            p.Items[1] = new Item("重做", "Ctrl+Shift+Z");
-            p.Items[2] = new Item("保存", "Ctrl+S");
-            p.Items[3] = new Item("回车", "Enter");
-            p.Items[4] = new Item("删除", "Delete");
-            p.Items[5] = new Item("空格", "Space");
+            p.Items[0] = new Item(L10n.T("default.flipH"), "Ctrl+Alt+Shift+F9");
+            p.Items[1] = new Item(L10n.T("default.redo"), "Ctrl+Shift+Z");
+            p.Items[2] = new Item(L10n.T("default.save"), "Ctrl+S");
+            p.Items[3] = new Item(L10n.T("default.enter"), "Enter");
+            p.Items[4] = new Item(L10n.T("default.delete"), "Delete");
+            p.Items[5] = new Item(L10n.T("default.space"), "Space");
             p.Items[6] = new Item("Tab", "Tab");
             p.Items[7] = new Item("Esc", "Esc");
             return p;
         }
 
-        public void Normalize()
+        static void NormalizeProfileList(List<Profile> list)
         {
-            string skin = SkinManager.NormalizeId(Skin, LightTheme);
-            Skin = skin;
-            Font = SkinFonts.NormalizeFontId(Font);
-            LightTheme = !SkinManager.Get(skin).IsDark;
-            if (Profiles == null) Profiles = new List<Profile>();
-            if (Profiles.Count == 0) Profiles.Add(CreateDefaultProfile());
-            foreach (Profile p in Profiles)
+            if (list.Count == 0) list.Add(CreateDefaultProfile());
+            foreach (Profile p in list)
             {
                 if (p.Items == null) p.Items = new List<Item>();
                 while (p.Items.Count < 8) p.Items.Add(new Item("", ""));
@@ -195,7 +196,64 @@ namespace PenRadial
             }
         }
 
-        static JavaScriptSerializer Ser = new JavaScriptSerializer();
+        public void Normalize()
+        {
+            string skin = SkinManager.NormalizeId(Skin, LightTheme);
+            Skin = skin;
+            Font = SkinFonts.NormalizeFontId(Font);
+            Language = L10n.NormalizeCode(Language);
+            LightTheme = !SkinManager.Get(skin).IsDark;
+            if (Profiles == null) Profiles = new List<Profile>();
+            if (Presets == null) Presets = new List<ConfigPreset>();
+
+            if (Presets.Count == 0)
+            {
+                NormalizeProfileList(Profiles);
+                ConfigPreset def = new ConfigPreset();
+                def.Name = L10n.T("preset.defaultName");
+                def.Profiles = new List<Profile>();
+                foreach (Profile p in Profiles) def.Profiles.Add(p.Clone());
+                Presets.Add(def);
+                ActivePreset = 0;
+            }
+            else
+            {
+                if (ActivePreset < 0 || ActivePreset >= Presets.Count) ActivePreset = 0;
+                for (int i = 0; i < Presets.Count; i++)
+                {
+                    if (Presets[i] == null) Presets[i] = new ConfigPreset();
+                    if (string.IsNullOrEmpty(Presets[i].Name)) Presets[i].Name = L10n.F("preset.numberedName", i + 1);
+                    if (Presets[i].Profiles == null) Presets[i].Profiles = new List<Profile>();
+                    NormalizeProfileList(Presets[i].Profiles);
+                }
+                Profiles = new List<Profile>();
+                foreach (Profile p in Presets[ActivePreset].Profiles) Profiles.Add(p.Clone());
+            }
+        }
+
+        public bool SwitchPreset(int index)
+        {
+            Normalize();
+            if (index < 0 || index >= Presets.Count) return false;
+            if (ActivePreset >= 0 && ActivePreset < Presets.Count)
+            {
+                Presets[ActivePreset].Profiles = new List<Profile>();
+                foreach (Profile p in Profiles) Presets[ActivePreset].Profiles.Add(p.Clone());
+            }
+            ActivePreset = index;
+            Profiles = new List<Profile>();
+            foreach (Profile p in Presets[ActivePreset].Profiles) Profiles.Add(p.Clone());
+            Normalize();
+            return true;
+        }
+
+        static JavaScriptSerializer Ser = CreateSerializer();
+        static JavaScriptSerializer CreateSerializer()
+        {
+            JavaScriptSerializer s = new JavaScriptSerializer();
+            s.MaxJsonLength = int.MaxValue;
+            return s;
+        }
 
         public static Config Load(string jsonPath, string iniPath)
         {
@@ -223,7 +281,7 @@ namespace PenRadial
         {
             Config c = new Config();
             Profile p = new Profile();
-            p.Name = "默认圆盘";
+            p.Name = L10n.T("default.profileName");
             p.Hotkey = "Ctrl+Alt+Space";
             foreach (string raw in File.ReadAllLines(iniPath, Encoding.UTF8))
             {
@@ -595,7 +653,7 @@ namespace PenRadial
                     float ly = cy + (float)(Math.Sin(a) * radius * 0.63);
                     Item it = profile.Items[i];
                     string label = string.IsNullOrEmpty(it.Label) ? "-" : it.Label;
-                    string keyText = it.IsValid ? it.Combo : "未设置";
+                    string keyText = it.IsValid ? it.Combo : L10n.T("radial.notSet");
 
                     bool act = (i == active);
                     using (SolidBrush tb = new SolidBrush(act ? ActiveTextColor : TextColor))
@@ -612,8 +670,8 @@ namespace PenRadial
                 using (Font fHint = SkinFonts.Create(cfg.Skin, cfg.Font, 9f, FontStyle.Regular, "Microsoft YaHei UI"))
                 using (Font fHintSmall = SkinFonts.Create(cfg.Skin, cfg.Font, 7.5f, FontStyle.Regular, "Microsoft YaHei UI"))
                 {
-                    g.DrawString("松开执行", fHint, hint, cx, cy - 8, sf);
-                    g.DrawString("点中心取消", fHintSmall, hint, cx, cy + 12, sf);
+                    g.DrawString(L10n.T("radial.releaseToRun"), fHint, hint, cx, cy - 8, sf);
+                    g.DrawString(L10n.T("radial.clickCenterCancel"), fHintSmall, hint, cx, cy + 12, sf);
                 }
             }
         }
@@ -702,7 +760,7 @@ namespace PenRadial
                 st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { exe });
                 st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { "--tray" });
                 st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Path.GetDirectoryName(exe) });
-                st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "歪的魔幻轮盘（后台运行）" });
+                st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { L10n.T("startup.shortcutDesc") });
                 st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
             }
             catch { }
@@ -813,7 +871,7 @@ namespace PenRadial
             err = "";
             List<Row> list = new List<Row>();
             IntPtr db;
-            if (sqlite3_open_v2(Z(path), out db, 1, IntPtr.Zero) != 0) { err = "打不开文件"; return list; }
+            if (sqlite3_open_v2(Z(path), out db, 1, IntPtr.Zero) != 0) { err = L10n.T("ws.cantOpenFile"); return list; }
             try
             {
                 IntPtr st;
@@ -846,7 +904,7 @@ namespace PenRadial
             err = "";
             List<ToolRow> list = new List<ToolRow>();
             IntPtr db;
-            if (sqlite3_open_v2(Z(path), out db, 1, IntPtr.Zero) != 0) { err = "打不开文件"; return list; }
+            if (sqlite3_open_v2(Z(path), out db, 1, IntPtr.Zero) != 0) { err = L10n.T("ws.cantOpenFile"); return list; }
             try
             {
                 IntPtr st;
@@ -885,7 +943,7 @@ namespace PenRadial
                 string toolsPath = Path.Combine(toolDir, "EditImageTool.todb");
                 if (!File.Exists(palettePath))
                 {
-                    err = "找不到 CSP 工具面板文件（default.tgm），仍显示内置工具。";
+                    err = L10n.T("ws.noTgm");
                     return list;
                 }
 
@@ -920,7 +978,7 @@ namespace PenRadial
                 IntPtr db;
                 if (sqlite3_open_v2(Z(palettePath), out db, 1, IntPtr.Zero) != 0)
                 {
-                    err = "打不开 CSP 工具面板文件（default.tgm），仍显示内置工具。";
+                    err = L10n.T("ws.cantOpenTgm");
                     return list;
                 }
                 try
@@ -928,7 +986,7 @@ namespace PenRadial
                     IntPtr st;
                     if (sqlite3_prepare_v2(db, Z("select upper(hex(toolgroupvariantnodeuuid)) from toolgroup order by _PW_ID"), -1, out st, IntPtr.Zero) != 0)
                     {
-                        err = "读取 CSP 工具面板失败：" + Err(db);
+                        err = L10n.F("ws.readTgmFailed", Err(db));
                         return list;
                     }
                     try
@@ -940,7 +998,7 @@ namespace PenRadial
                             if (uuid.Length != 32 || !seen.Add(uuid)) continue;
                             string name;
                             if (!names.TryGetValue(uuid, out name) || string.IsNullOrEmpty(name))
-                                name = "工具 " + uuid.Substring(0, 8);
+                                name = L10n.F("ws.toolFallbackName", uuid.Substring(0, 8));
                             CspFunction f = new CspFunction();
                             f.Kind = "tool";
                             f.ToolUuid = uuid;
@@ -953,9 +1011,9 @@ namespace PenRadial
                     finally { sqlite3_finalize(st); }
                 }
                 finally { sqlite3_close(db); }
-                if (list.Count == 0) err = "CSP 工具面板里没有可读取的工具组。";
+                if (list.Count == 0) err = L10n.T("ws.noPaletteTools");
             }
-            catch (Exception ex) { err = "读取 CSP 工具面板失败：" + ex.Message; }
+            catch (Exception ex) { err = L10n.F("ws.readTgmFailed", ex.Message); }
             return list;
         }
 
@@ -963,7 +1021,7 @@ namespace PenRadial
         {
             err = "";
             IntPtr db;
-            if (sqlite3_open_v2(Z(path), out db, 2, IntPtr.Zero) != 0) { err = "打不开文件"; return false; }
+            if (sqlite3_open_v2(Z(path), out db, 2, IntPtr.Zero) != 0) { err = L10n.T("ws.cantOpenFile"); return false; }
             try
             {
                 IntPtr em;
@@ -1045,13 +1103,13 @@ namespace PenRadial
             string file, name;
             if (!GetCurrent(workDir, out file, out name))
             {
-                message = "找不到 CSP 当前工作区（workspacelistinfo.spwi），请先在 CSP 里保存/登记工作区。";
+                message = L10n.T("ws.noWorkspaceSpwi");
                 return false;
             }
             string main = Path.Combine(workDir, file);
             if (!File.Exists(main))
             {
-                message = "找不到 CSP 工作区文件：" + main;
+                message = L10n.F("ws.noWorkspaceFile", main);
                 return false;
             }
             // CSP 把当前会话的改动保存在 Modified 副本里；主文件可能是较早的
@@ -1061,7 +1119,7 @@ namespace PenRadial
             List<Row> rows = ReadRows(statePath, out err);
             if (rows.Count == 0)
             {
-                message = "读取 CSP 工作区失败：" + err;
+                message = L10n.F("ws.readWsFailed", err);
                 return false;
             }
             List<ToolRow> toolRows = ReadToolRows(statePath, out err);
@@ -1106,7 +1164,7 @@ namespace PenRadial
                     if (ambiguous || toolAmbiguous)
                     {
                         skipped++;
-                        notes.Add("「" + p.Name + " / " + it.Label + "」匹配到多个 CSP 快捷键，未绑定");
+                        notes.Add(L10n.F("ws.syncMultiMatch", p.Name, it.Label));
                         continue;
                     }
                     if (first == null && toolFirst == null)
@@ -1148,7 +1206,7 @@ namespace PenRadial
                     string key = KeyForCombo(it.Combo, out m);
                     if (key == null)
                     {
-                        notes.Add("「" + it.Label + "」的组合键 " + it.Combo + " 无法转成 CSP 格式，已跳过");
+                        notes.Add(L10n.F("ws.syncBadCombo", it.Label, it.Combo));
                         skipped++;
                         continue;
                     }
@@ -1156,7 +1214,7 @@ namespace PenRadial
                     {
                         if (m != 0)
                         {
-                            notes.Add("工具「" + it.Label + "」的快捷键只能用单个按键，已跳过");
+                            notes.Add(L10n.F("ws.syncToolSingleKey", it.Label));
                             skipped++;
                             continue;
                         }
@@ -1167,7 +1225,7 @@ namespace PenRadial
                         }
                         if (tr == null)
                         {
-                            notes.Add("在 CSP 工具表里找不到工具 " + it.CspCommand + "（扇区「" + it.Label + "」）");
+                            notes.Add(L10n.F("ws.syncToolNotFound", it.CspCommand, it.Label));
                             skipped++;
                             continue;
                         }
@@ -1176,7 +1234,7 @@ namespace PenRadial
                         if (currentToolSig == newToolSig) { it.CspShortcut = newToolSig; continue; }
                         if (!seenCmds.Add("tool:" + it.CspCommand))
                         {
-                            notes.Add("CSP 工具快捷键被多个扇区绑定，只写入第一个");
+                            notes.Add(L10n.T("ws.syncToolMultiBound"));
                             skipped++;
                             continue;
                         }
@@ -1191,7 +1249,7 @@ namespace PenRadial
                     string cmdSig = it.CspType + ":" + it.CspCommand;
                     if (!seenCmds.Add(cmdSig))
                     {
-                        notes.Add("CSP 命令 " + it.CspCommand + " 被多个扇区绑定，只写入第一个");
+                        notes.Add(L10n.F("ws.syncCmdMultiBound", it.CspCommand));
                         skipped++;
                         continue;
                     }
@@ -1217,7 +1275,7 @@ namespace PenRadial
                     }
                     if (target == null)
                     {
-                        notes.Add("在 CSP 工作区里找不到命令 " + it.CspCommand + "（扇区「" + it.Label + "」）");
+                        notes.Add(L10n.F("ws.syncCmdNotFound", it.CspCommand, it.Label));
                         skipped++;
                         continue;
                     }
@@ -1264,7 +1322,7 @@ namespace PenRadial
                 string e1;
                 if (!Exec(main, script, out e1))
                 {
-                    message = "写入 CSP 工作区失败：" + e1 + "\n文件：" + main;
+                    message = L10n.F("ws.writeWsFailed", e1, main);
                     return false;
                 }
                 string modPath = Path.Combine(workDir, "Modified", file);
@@ -1273,7 +1331,7 @@ namespace PenRadial
                     string e2;
                     if (!Exec(modPath, script, out e2))
                     {
-                        message = "主工作区已写入，但 Modified 副本写入失败：" + e2;
+                        message = L10n.F("ws.writeModFailed", e2);
                         return false;
                     }
                 }
@@ -1288,7 +1346,7 @@ namespace PenRadial
                         Row t = targets[i];
                         if (!ApplySetOneFile(activePath, t.Command, t.Type, newKeys[i], newMods[i], out eActive, "shortcutmenu"))
                         {
-                            message = "工作区已写入，但当前快捷键文件 default.khc 写入失败：" + eActive;
+                            message = L10n.F("ws.writeKhcFailed", eActive);
                             return false;
                         }
                     }
@@ -1299,13 +1357,13 @@ namespace PenRadial
 
             System.Text.StringBuilder sb = new StringBuilder();
             if (updated > 0)
-                sb.Append("已写入 CSP 工作区「" + name + "」：" + updated + " 个快捷键已更新。");
+                sb.Append(L10n.F("ws.syncUpdated", name, updated));
             else
-                sb.Append("CSP 工作区「" + name + "」已是最新：没有需要更新的快捷键。");
-            if (bound > 0) sb.Append("\n自动绑定扇区：" + bound + " 个。");
-            if (skipped > 0) sb.Append("\n无需处理/跳过：" + skipped + " 个（纯按键扇区、或未找到对应 CSP 命令）。");
+                sb.Append(L10n.F("ws.syncUpToDate", name));
+            if (bound > 0) sb.Append(L10n.F("ws.syncBoundCount", bound));
+            if (skipped > 0) sb.Append(L10n.F("ws.syncSkippedCount", skipped));
             foreach (string n in notes) sb.Append("\n· " + n);
-            sb.Append("\n\n已同时写入 CSP 当前快捷键文件，重新打开 CSP 即可生效（如没出现再在 CSP 里重新读取当前工作区）。");
+            sb.Append(L10n.T("ws.syncReopenNote"));
             message = sb.ToString();
             return true;
         }
@@ -1345,7 +1403,7 @@ namespace PenRadial
             {
                 string dir = ResolveDir(workDir);
                 string actionDir = Path.Combine(Path.GetDirectoryName(dir), "Action");
-                if (!Directory.Exists(actionDir)) { err = "找不到 CSP 自动动作文件夹"; return list; }
+                if (!Directory.Exists(actionDir)) { err = L10n.T("ws.noAutoActionDir"); return list; }
                 string[] files = Directory.GetFiles(actionDir, "user_*.laf");
                 Array.Sort(files);
                 byte[] nameKey = Encoding.ASCII.GetBytes("actionName\x06\x01");
@@ -1394,7 +1452,7 @@ namespace PenRadial
         {
             err = "";
             string dir = ResolveDir(workDir);
-            if (!GetCurrent(dir, out file, out name)) { err = "找不到 CSP 当前工作区"; return new List<Row>(); }
+            if (!GetCurrent(dir, out file, out name)) { err = L10n.T("ws.noCurrentWs"); return new List<Row>(); }
             return ReadRows(CurrentWorkspacePath(dir, file), out err);
         }
 
@@ -1402,7 +1460,7 @@ namespace PenRadial
         {
             err = "";
             string dir = ResolveDir(workDir);
-            if (!GetCurrent(dir, out file, out name)) { err = "找不到 CSP 当前工作区"; return new List<ToolRow>(); }
+            if (!GetCurrent(dir, out file, out name)) { err = L10n.T("ws.noCurrentWs"); return new List<ToolRow>(); }
             return ReadToolRows(CurrentWorkspacePath(dir, file), out err);
         }
 
@@ -1629,9 +1687,9 @@ namespace PenRadial
             try
             {
                 string toolsPath = Path.Combine(Path.GetDirectoryName(WorkSpaceDir), "Tool", "EditImageTool.todb");
-                if (!File.Exists(toolsPath)) { err = "找不到 CSP 工具表"; return names; }
+                if (!File.Exists(toolsPath)) { err = L10n.T("ws.noToolDb"); return names; }
                 IntPtr db;
-                if (sqlite3_open_v2(Z(toolsPath), out db, 1, IntPtr.Zero) != 0) { err = "打不开 CSP 工具表"; return names; }
+                if (sqlite3_open_v2(Z(toolsPath), out db, 1, IntPtr.Zero) != 0) { err = L10n.T("ws.cantOpenToolDb"); return names; }
                 try
                 {
                     IntPtr st;
@@ -1690,9 +1748,9 @@ namespace PenRadial
             message = "";
             string dir = ResolveDir(workDir);
             string file, name;
-            if (!GetCurrent(dir, out file, out name)) { message = "找不到 CSP 当前工作区"; return false; }
-            if (!BackupWorkspace(dir, file)) { message = "创建 CSP 工作区备份失败"; return false; }
-            message = "已备份 CSP 工作区「" + name + "」。";
+            if (!GetCurrent(dir, out file, out name)) { message = L10n.T("ws.noCurrentWs"); return false; }
+            if (!BackupWorkspace(dir, file)) { message = L10n.T("ws.backupFailed"); return false; }
+            message = L10n.F("ws.backupOk", name);
             return true;
         }
 
@@ -1740,7 +1798,7 @@ namespace PenRadial
             }
             if (!found)
             {
-                if (requireRow) { err = "CSP 当前工作区里找不到该工具，请先在 CSP 里正常关闭一次再刷新重试"; return false; }
+                if (requireRow) { err = L10n.T("ws.toolNotInWs"); return false; }
                 return true;
             }
             string sql = "BEGIN;\nUPDATE workspaceshortcuttool SET shortcut='" + Esc(key) + "' WHERE hex(uuid)='" + Esc(uuid.ToUpperInvariant()) + "';\nCOMMIT;";
@@ -1757,22 +1815,22 @@ namespace PenRadial
             message = "";
             string dir = ResolveDir(workDir);
             string file, name;
-            if (!GetCurrent(dir, out file, out name)) { message = "找不到 CSP 当前工作区"; return false; }
-            if (string.IsNullOrEmpty(uuid)) { message = "工具 ID 为空"; return false; }
-            if (string.IsNullOrEmpty(key)) { message = "工具快捷键为空"; return false; }
+            if (!GetCurrent(dir, out file, out name)) { message = L10n.T("ws.noCurrentWs"); return false; }
+            if (string.IsNullOrEmpty(uuid)) { message = L10n.T("ws.toolIdEmpty"); return false; }
+            if (string.IsNullOrEmpty(key)) { message = L10n.T("ws.toolKeyEmpty"); return false; }
             key = key.ToUpperInvariant();
             string main = Path.Combine(dir, file);
-            if (!File.Exists(main)) { message = "找不到工作区文件：" + main; return false; }
+            if (!File.Exists(main)) { message = L10n.F("ws.noWorkspaceFile", main); return false; }
             string statePath = CurrentWorkspacePath(dir, file);
             if (backup) BackupWorkspace(dir, file);
             string e;
-            if (!ApplyToolKeyOneFile(statePath, uuid, key, true, out e)) { message = "写入 CSP 工具快捷键失败：" + e; return false; }
+            if (!ApplyToolKeyOneFile(statePath, uuid, key, true, out e)) { message = L10n.F("ws.writeToolFailed", e); return false; }
             if (!string.Equals(statePath, main, StringComparison.OrdinalIgnoreCase))
             {
                 // 主文件里没有的新工具不会在旧基线上有行；能找到就同步更新，找不到不影响已经生效的 Modified 状态。
-                if (!ApplyToolKeyOneFile(main, uuid, key, false, out e)) { message = "当前工作区已写入，但主工作区副本写入失败：" + e; return false; }
+                if (!ApplyToolKeyOneFile(main, uuid, key, false, out e)) { message = L10n.F("ws.writeToolMainFailed", e); return false; }
             }
-            message = "已写入工具快捷键：" + key;
+            message = L10n.F("ws.writeToolOk", key);
             return true;
         }
 
@@ -1785,7 +1843,7 @@ namespace PenRadial
             bool foundNew = false;
             foreach (ToolRow r in rows)
                 if (string.Equals(r.Uuid, newUuid, StringComparison.OrdinalIgnoreCase)) { foundNew = true; break; }
-            if (!foundNew && requireNewRow) { err = "CSP 当前工作区里找不到该工具，请先在 CSP 里正常关闭一次再刷新重试"; return false; }
+            if (!foundNew && requireNewRow) { err = L10n.T("ws.toolNotInWs"); return false; }
             StringBuilder sql = new StringBuilder("BEGIN;\n");
             sql.Append("UPDATE workspaceshortcuttool SET shortcut='").Append(Esc(key)).Append("' WHERE hex(uuid)='")
                .Append(Esc(newUuid.ToUpperInvariant())).Append("';\n");
@@ -1807,20 +1865,20 @@ namespace PenRadial
             message = "";
             string dir = ResolveDir(workDir);
             string file, name;
-            if (!GetCurrent(dir, out file, out name)) { message = "找不到 CSP 当前工作区"; return false; }
-            if (string.IsNullOrEmpty(uuid)) { message = "工具 ID 为空"; return false; }
-            if (string.IsNullOrEmpty(key)) { message = "工具快捷键为空"; return false; }
+            if (!GetCurrent(dir, out file, out name)) { message = L10n.T("ws.noCurrentWs"); return false; }
+            if (string.IsNullOrEmpty(uuid)) { message = L10n.T("ws.toolIdEmpty"); return false; }
+            if (string.IsNullOrEmpty(key)) { message = L10n.T("ws.toolKeyEmpty"); return false; }
             key = key.ToUpperInvariant();
             string main = Path.Combine(dir, file);
-            if (!File.Exists(main)) { message = "找不到工作区文件：" + main; return false; }
+            if (!File.Exists(main)) { message = L10n.F("ws.noWorkspaceFile", main); return false; }
             string statePath = CurrentWorkspacePath(dir, file);
             string e;
-            if (!ApplyReplaceToolOneFile(statePath, uuid, key, ownerUuids, true, out e)) { message = "替换 CSP 工具快捷键失败：" + e; return false; }
+            if (!ApplyReplaceToolOneFile(statePath, uuid, key, ownerUuids, true, out e)) { message = L10n.F("ws.replaceToolFailed", e); return false; }
             if (!string.Equals(statePath, main, StringComparison.OrdinalIgnoreCase))
             {
-                if (!ApplyReplaceToolOneFile(main, uuid, key, ownerUuids, false, out e)) { message = "当前工作区已替换，但主工作区副本写入失败：" + e; return false; }
+                if (!ApplyReplaceToolOneFile(main, uuid, key, ownerUuids, false, out e)) { message = L10n.F("ws.replaceToolMainFailed", e); return false; }
             }
-            message = "已替换工具快捷键：" + key;
+            message = L10n.F("ws.replaceToolOk", key);
             return true;
         }
 
@@ -1829,18 +1887,18 @@ namespace PenRadial
             message = "";
             string dir = ResolveDir(workDir);
             string file, name;
-            if (!GetCurrent(dir, out file, out name)) { message = "找不到 CSP 当前工作区"; return false; }
-            if (string.IsNullOrEmpty(uuid)) { message = "工具 ID 为空"; return false; }
+            if (!GetCurrent(dir, out file, out name)) { message = L10n.T("ws.noCurrentWs"); return false; }
+            if (string.IsNullOrEmpty(uuid)) { message = L10n.T("ws.toolIdEmpty"); return false; }
             string main = Path.Combine(dir, file);
-            if (!File.Exists(main)) { message = "找不到工作区文件：" + main; return false; }
+            if (!File.Exists(main)) { message = L10n.F("ws.noWorkspaceFile", main); return false; }
             string statePath = CurrentWorkspacePath(dir, file);
             string e;
-            if (!ApplyToolKeyOneFile(statePath, uuid, "NULL", true, out e)) { message = "清空原工具快捷键失败：" + e; return false; }
+            if (!ApplyToolKeyOneFile(statePath, uuid, "NULL", true, out e)) { message = L10n.F("ws.clearToolFailed", e); return false; }
             if (!string.Equals(statePath, main, StringComparison.OrdinalIgnoreCase))
             {
-                if (!ApplyToolKeyOneFile(main, uuid, "NULL", false, out e)) { message = "当前工作区已清空，但主工作区副本写入失败：" + e; return false; }
+                if (!ApplyToolKeyOneFile(main, uuid, "NULL", false, out e)) { message = L10n.F("ws.clearToolMainFailed", e); return false; }
             }
-            message = "已清空原工具快捷键";
+            message = L10n.T("ws.clearToolOk");
             return true;
         }
 
@@ -1856,20 +1914,20 @@ namespace PenRadial
             string file, name;
             if (!GetCurrent(dir, out file, out name))
             {
-                message = "找不到 CSP 当前工作区";
+                message = L10n.T("ws.noCurrentWs");
                 return false;
             }
             int mod; string key = KeyForCombo(combo, out mod);
-            if (key == null) { message = "组合键无法转换成 CSP 格式：" + combo; return false; }
+            if (key == null) { message = L10n.F("ws.comboBadFormat", combo); return false; }
             string main = Path.Combine(dir, file);
-            if (!File.Exists(main)) { message = "找不到工作区文件：" + main; return false; }
+            if (!File.Exists(main)) { message = L10n.F("ws.noWorkspaceFile", main); return false; }
             if (backup) BackupWorkspace(dir, file);
             string e;
-            if (!ApplySetOneFile(main, command, type, key, mod, out e)) { message = "写入 CSP 工作区失败：" + e; return false; }
+            if (!ApplySetOneFile(main, command, type, key, mod, out e)) { message = L10n.F("ws.writeWsFailed", e, main); return false; }
             string modPath = Path.Combine(dir, "Modified", file);
             if (File.Exists(modPath))
             {
-                if (!ApplySetOneFile(modPath, command, type, key, mod, out e)) { message = "主工作区已写入，但 Modified 副本写入失败：" + e; return false; }
+                if (!ApplySetOneFile(modPath, command, type, key, mod, out e)) { message = L10n.F("ws.writeModFailed", e); return false; }
             }
             // CSP 启动时还会读取 Shortcut\default.khc（当前快捷键设置）。
             // 只写工作区的话，要等用户在 CSP 里手动“重新读取工作区”才会同步到这个文件。
@@ -1879,11 +1937,11 @@ namespace PenRadial
             {
                 if (!ApplySetOneFile(activePath, command, type, key, mod, out e, "shortcutmenu"))
                 {
-                    message = "工作区已写入，但当前快捷键文件 default.khc 写入失败：" + e;
+                    message = L10n.F("ws.writeKhcFailed", e);
                     return false;
                 }
             }
-            message = "已写入 "+ name +"：" + combo;
+            message = L10n.F("ws.writeCmdOk", name, combo);
             return true;
         }
     }
@@ -2068,8 +2126,13 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
         Config cfg;
         string jsonPath, iniPath;
 
+        List<ConfigPreset> workingPresets = new List<ConfigPreset>();
+        int activePresetIndex = 0;
         List<Profile> working = new List<Profile>();
         int current = 0;
+        Label presetLabel, pkgHintLabel;
+        ComboBox presetCombo;
+        Button presetNewBtn, presetRenBtn, presetDelBtn, exportPkgBtn, importPkgBtn;
         bool loading = false;
 
         ListBox profileList;
@@ -2077,8 +2140,9 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
         TextBox[] labelBoxes = new TextBox[8];
         TextBox[] comboBoxes = new TextBox[8];
         Button[] recButtons = new Button[8];
+        Button[] clearButtons = new Button[8];
         Panel[] rowPanels = new Panel[8];
-        ComboBox appCombo, modeCombo, themeCombo, fontCombo;
+        ComboBox appCombo, modeCombo, themeCombo, fontCombo, langCombo;
         ListBox appList;
         SkinTrackBar radiusBar, opacityBar;
         Label radiusVal, opacityVal;
@@ -2088,7 +2152,35 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
         Button recordingButton;
         int dragProfileIndex = -1;
         bool showingFirstRun;
+        bool langUserSelected;
         Control buttonParent;
+
+        TabPage pageDisc, pageGlobal, pageCspTools;
+        Label leftLabel, hintLabel, nameLabel, hkLabel;
+        Button newBtn, dupBtn, delBtn, recHkBtn;
+        Label appLabel, modeLabel, themeLabel, skinHint, fontLabel, fontHint, rLabel, oLabel, langLabel, langHint;
+        Button addAppBtn, delAppBtn, cspBtn, aaBtn, acBtn;
+        Label cspNote, aaNote, acNote;
+        Label cspToolsTitle, bindingNote, conflictNote, backupNote, cspToolsFooter;
+        Button bindingBtn, conflictBtn, backupBtn;
+        Button saveBtn, previewBtn, quitBtn, closeBtn, tutorialBtn;
+        Label hoverHint;
+        Label githubLabel;
+        LinkLabel wheelUpdateLink, githubHomeLink, feedbackMailLink;
+        const string WheelGithubUrl = "https://github.com/wsmswjy/waijiang-magic-wheel";
+        const string AuthorGithubUrl = "https://github.com/wsmswjy";
+        const string FeedbackEmail = "wsmswjy@qq.com";
+
+        static void OpenExternalUrl(string url)
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(url);
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+            }
+            catch { }
+        }
 
         public SettingsForm(TrayApp owner, Config c, string json, string ini)
         {
@@ -2098,7 +2190,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             iniPath = ini;
             buttonParent = this;
 
-            Text = "歪的魔幻轮盘";
+            Text = L10n.T("app.name");
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -2115,24 +2207,41 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             tabs.SetBounds(20, 168, 860, 560);
             Controls.Add(tabs);
 
-            TabPage pageDisc = new TabPage("圆盘");
+            pageDisc = new TabPage(L10n.T("tab.wheel"));
             pageDisc.BackColor = Color.White;
             tabs.TabPages.Add(pageDisc);
 
-            TabPage pageGlobal = new TabPage("全局");
+            pageGlobal = new TabPage(L10n.T("tab.global"));
             pageGlobal.BackColor = Color.White;
             tabs.TabPages.Add(pageGlobal);
 
-            TabPage pageCspTools = new TabPage("CSP 工具");
+            pageCspTools = new TabPage(L10n.T("tab.cspTools"));
             pageCspTools.BackColor = Color.White;
             tabs.TabPages.Add(pageCspTools);
 
-            Label leftLabel = new Label();
-            leftLabel.Text = "圆盘列表（每个圆盘可用不同热键）";
-            leftLabel.SetBounds(10, 8, 250, 20);
+            buttonParent = pageDisc;
+            presetLabel = new Label();
+            presetLabel.Text = L10n.T("preset.label");
+            presetLabel.SetBounds(10, 6, 240, 18);
+            pageDisc.Controls.Add(presetLabel);
+
+            presetCombo = SkinFields.MakeComboBox(pageDisc, 10, 26, 240, 26);
+            presetCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+            presetCombo.SelectedIndexChanged += OnPresetSelected;
+
+            presetNewBtn = MakeButton(L10n.T("preset.btnNew"), 10, 56, 74, 24);
+            presetNewBtn.Click += delegate { AddPreset(); };
+            presetRenBtn = MakeButton(L10n.T("preset.btnRename"), 90, 56, 78, 24);
+            presetRenBtn.Click += delegate { RenamePreset(); };
+            presetDelBtn = MakeButton(L10n.T("preset.btnDelete"), 174, 56, 76, 24);
+            presetDelBtn.Click += delegate { DeletePreset(); };
+
+            leftLabel = new Label();
+            leftLabel.Text = L10n.T("wheel.listTitle");
+            leftLabel.SetBounds(10, 88, 240, 18);
             pageDisc.Controls.Add(leftLabel);
 
-            profileList = SkinFields.MakeListBox(pageDisc, 10, 30, 240, 370);
+            profileList = SkinFields.MakeListBox(pageDisc, 10, 108, 240, 294);
             profileList.AllowDrop = true;
             profileList.SelectedIndexChanged += OnProfileSelected;
             profileList.MouseDown += OnProfileListMouseDown;
@@ -2142,36 +2251,36 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             profileList.DragDrop += OnProfileListDragDrop;
 
             buttonParent = pageDisc;
-            Button newBtn = MakeButton("新建", 10, 410, 70, 28);
+            newBtn = MakeButton(L10n.T("wheel.btnNew"), 10, 410, 74, 28);
             newBtn.Click += delegate { AddProfile(); };
-            Button dupBtn = MakeButton("复制", 86, 410, 70, 28);
+            dupBtn = MakeButton(L10n.T("wheel.btnDup"), 90, 410, 78, 28);
             dupBtn.Click += delegate { DuplicateProfile(); };
-            Button delBtn = MakeButton("删除", 162, 410, 70, 28);
+            delBtn = MakeButton(L10n.T("wheel.btnDel"), 174, 410, 76, 28);
             delBtn.Click += delegate { DeleteProfile(); };
 
-            Label hint = new Label();
-            hint.Text = "短按=原按键；呼出后 Q/W/E/A/D/Z/X/C 选方向\r\n拖动 ≡ 换按键；拖动列表换圆盘\r\n点空标签 = 选 CSP 功能";
-            hint.ForeColor = Color.DimGray;
-            hint.SetBounds(10, 448, 260, 60);
-            pageDisc.Controls.Add(hint);
+            hintLabel = new Label();
+            hintLabel.Text = L10n.T("wheel.hint");
+            hintLabel.ForeColor = Color.DimGray;
+            hintLabel.SetBounds(10, 446, 260, 68);
+            pageDisc.Controls.Add(hintLabel);
 
-            Label nameLabel = new Label();
-            nameLabel.Text = "名称";
-            nameLabel.SetBounds(280, 8, 40, 20);
+            nameLabel = new Label();
+            nameLabel.Text = L10n.T("wheel.name");
+            nameLabel.SetBounds(274, 8, 66, 20);
             pageDisc.Controls.Add(nameLabel);
 
-            nameBox = SkinFields.MakeTextBox(pageDisc, 330, 6, 240, 26);
+            nameBox = SkinFields.MakeTextBox(pageDisc, 344, 6, 240, 26);
 
-            Label hkLabel = new Label();
-            hkLabel.Text = "热键";
-            hkLabel.SetBounds(280, 44, 40, 20);
+            hkLabel = new Label();
+            hkLabel.Text = L10n.T("wheel.hotkey");
+            hkLabel.SetBounds(274, 44, 66, 20);
             pageDisc.Controls.Add(hkLabel);
 
-            hotkeyBox = SkinFields.MakeTextBox(pageDisc, 330, 42, 240, 26);
+            hotkeyBox = SkinFields.MakeTextBox(pageDisc, 344, 42, 240, 26);
             hotkeyBox.ReadOnly = true;
 
-            Button recHk = MakeButton("录制热键", 580, 40, 90, 28);
-            recHk.Click += delegate { StartRecording(hotkeyBox, recHk); };
+            recHkBtn = MakeButton(L10n.T("wheel.btnRecHotkey"), 592, 40, 140, 28);
+            recHkBtn.Click += delegate { StartRecording(hotkeyBox, recHkBtn); };
 
             for (int i = 0; i < 8; i++)
             {
@@ -2179,7 +2288,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 int idx = i;
 
                 Panel row = new SkinCardPanel();
-                row.SetBounds(280, y, 470, 34);
+                row.SetBounds(274, y, 520, 34);
                 row.AllowDrop = true;
                 row.Tag = i;
                 pageDisc.Controls.Add(row);
@@ -2199,22 +2308,23 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 num.SetBounds(26, 8, 20, 18);
                 row.Controls.Add(num);
 
-                TextBox lb = SkinFields.MakeTextBox(row, 48, 3, 120, 26);
+                TextBox lb = SkinFields.MakeTextBox(row, 48, 3, 130, 26);
                 labelBoxes[i] = lb;
                 lb.Click += delegate { OpenEmptySectorPicker(idx); };
 
-                TextBox cb = SkinFields.MakeTextBox(row, 176, 3, 160, 26);
+                TextBox cb = SkinFields.MakeTextBox(row, 184, 3, 162, 26);
                 cb.ReadOnly = true;
                 comboBoxes[i] = cb;
 
-                Button rb = MakeButton("录制", 344, 2, 70, 26);
+                Button rb = MakeButton(L10n.T("wheel.btnRec"), 352, 2, 92, 26);
                 rb.Click += delegate { StartRecording(comboBoxes[idx], recButtons[idx]); };
                 row.Controls.Add(rb);
                 recButtons[i] = rb;
 
-                Button clr = MakeButton("清空", 418, 2, 50, 26);
+                Button clr = MakeButton(L10n.T("wheel.btnClear"), 448, 2, 66, 26);
                 clr.Click += delegate { comboBoxes[idx].Text = ""; };
                 row.Controls.Add(clr);
+                clearButtons[i] = clr;
 
                 WireDrag(row, i);
                 WireDrag(handle, i);
@@ -2232,18 +2342,28 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 TutorialService.Attach(clr, "sectorCombo");
             }
 
+            exportPkgBtn = MakeButton(L10n.T("pkg.btnExport"), 274, 410, 176, 28);
+            exportPkgBtn.Click += delegate { ExportConfigPackage(); };
+            importPkgBtn = MakeButton(L10n.T("pkg.btnImport"), 458, 410, 176, 28);
+            importPkgBtn.Click += delegate { ImportConfigPackage(); };
+            pkgHintLabel = new Label();
+            pkgHintLabel.Text = L10n.T("pkg.hint");
+            pkgHintLabel.ForeColor = Color.DimGray;
+            pkgHintLabel.SetBounds(274, 446, 540, 68);
+            pageDisc.Controls.Add(pkgHintLabel);
+
             buttonParent = pageGlobal;
 
-            Label appLabel = new Label();
-            appLabel.Text = "程序白名单（留空 = 所有程序）";
-            appLabel.SetBounds(10, 10, 280, 20);
+            appLabel = new Label();
+            appLabel.Text = L10n.T("global.whitelistTitle");
+            appLabel.SetBounds(10, 10, 340, 20);
             pageGlobal.Controls.Add(appLabel);
 
-            appCombo = SkinFields.MakeComboBox(pageGlobal, 10, 32, 220, 26);
+            appCombo = SkinFields.MakeComboBox(pageGlobal, 10, 32, 204, 26);
             appCombo.DropDownStyle = ComboBoxStyle.DropDownList;
 
-            Button addApp = MakeButton("添加", 236, 30, 60, 26);
-            addApp.Click += delegate
+            addAppBtn = MakeButton(L10n.T("global.btnAdd"), 220, 30, 68, 26);
+            addAppBtn.Click += delegate
             {
                 if (appCombo.SelectedItem == null) return;
                 string name = appCombo.SelectedItem.ToString();
@@ -2254,168 +2374,222 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 }
                 appList.Items.Add(name);
             };
-            Button delApp = MakeButton("删除", 302, 30, 60, 26);
-            delApp.Click += delegate { if (appList.SelectedIndex >= 0) appList.Items.RemoveAt(appList.SelectedIndex); };
+            delAppBtn = MakeButton(L10n.T("global.btnDel"), 292, 30, 68, 26);
+            delAppBtn.Click += delegate { if (appList.SelectedIndex >= 0) appList.Items.RemoveAt(appList.SelectedIndex); };
 
-            appList = SkinFields.MakeListBox(pageGlobal, 10, 64, 300, 150);
+            appList = SkinFields.MakeListBox(pageGlobal, 10, 64, 340, 150);
 
-            Label modeLabel = new Label();
-            modeLabel.Text = "模式";
-            modeLabel.SetBounds(380, 10, 40, 20);
+            modeLabel = new Label();
+            modeLabel.Text = L10n.T("global.mode");
+            modeLabel.SetBounds(368, 10, 74, 20);
             pageGlobal.Controls.Add(modeLabel);
-            modeCombo = SkinFields.MakeComboBox(pageGlobal, 430, 8, 220, 26);
+            modeCombo = SkinFields.MakeComboBox(pageGlobal, 446, 8, 260, 26);
             modeCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-            modeCombo.Items.Add("按住热键（松开生效）");
-            modeCombo.Items.Add("按一次显示（再按一次消失）");
+            modeCombo.Items.Add(L10n.T("global.modeHold"));
+            modeCombo.Items.Add(L10n.T("global.modeToggle"));
 
-            Label themeLabel = new Label();
-            themeLabel.Text = "皮肤";
-            themeLabel.SetBounds(380, 46, 40, 20);
+            themeLabel = new Label();
+            themeLabel.Text = L10n.T("global.skin");
+            themeLabel.SetBounds(368, 46, 74, 20);
             pageGlobal.Controls.Add(themeLabel);
-            themeCombo = SkinFields.MakeComboBox(pageGlobal, 430, 44, 160, 26);
+            themeCombo = SkinFields.MakeComboBox(pageGlobal, 446, 44, 175, 26);
             themeCombo.DropDownStyle = ComboBoxStyle.DropDownList;
             foreach (SkinPalette sp in SkinManager.All) themeCombo.Items.Add(sp.Name);
-            Label skinHint = new Label();
-            skinHint.Text = "保存后生效";
+            skinHint = new Label();
+            skinHint.Text = L10n.T("global.applyAfterSave");
             skinHint.ForeColor = Color.DimGray;
-            skinHint.SetBounds(600, 48, 100, 20);
+            skinHint.SetBounds(628, 48, 180, 20);
             pageGlobal.Controls.Add(skinHint);
 
-            Label fontLabel = new Label();
-            fontLabel.Text = "字体";
-            fontLabel.SetBounds(380, 82, 40, 20);
+            fontLabel = new Label();
+            fontLabel.Text = L10n.T("global.font");
+            fontLabel.SetBounds(368, 82, 74, 20);
             pageGlobal.Controls.Add(fontLabel);
-            fontCombo = SkinFields.MakeComboBox(pageGlobal, 430, 80, 160, 26);
+            fontCombo = SkinFields.MakeComboBox(pageGlobal, 446, 80, 175, 26);
             fontCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-            foreach (string fontName in SkinFonts.FontChoiceNames) fontCombo.Items.Add(fontName);
-            Label fontHint = new Label();
-            fontHint.Text = "保存后生效";
+            foreach (string fontName in SkinFonts.GetFontChoiceNames()) fontCombo.Items.Add(fontName);
+            fontHint = new Label();
+            fontHint.Text = L10n.T("global.applyAfterSave");
             fontHint.ForeColor = Color.DimGray;
-            fontHint.SetBounds(600, 84, 100, 20);
+            fontHint.SetBounds(628, 84, 180, 20);
             pageGlobal.Controls.Add(fontHint);
 
-            Label rLabel = new Label();
-            rLabel.Text = "半径";
-            rLabel.SetBounds(380, 118, 40, 20);
+            rLabel = new Label();
+            rLabel.Text = L10n.T("global.radius");
+            rLabel.SetBounds(368, 118, 74, 20);
             pageGlobal.Controls.Add(rLabel);
             radiusBar = new SkinTrackBar();
             radiusBar.Minimum = 100;
             radiusBar.Maximum = 300;
             radiusBar.TickFrequency = 20;
-            radiusBar.SetBounds(430, 110, 220, 34);
+            radiusBar.SetBounds(446, 110, 220, 34);
             radiusBar.Scroll += delegate { radiusVal.Text = radiusBar.Value.ToString(); };
             pageGlobal.Controls.Add(radiusBar);
             radiusVal = new Label();
-            radiusVal.SetBounds(656, 118, 50, 20);
+            radiusVal.SetBounds(672, 118, 50, 20);
             pageGlobal.Controls.Add(radiusVal);
 
-            Label oLabel = new Label();
-            oLabel.Text = "透明";
-            oLabel.SetBounds(380, 154, 40, 20);
+            oLabel = new Label();
+            oLabel.Text = L10n.T("global.opacity");
+            oLabel.SetBounds(368, 154, 74, 20);
             pageGlobal.Controls.Add(oLabel);
             opacityBar = new SkinTrackBar();
             opacityBar.Minimum = 40;
             opacityBar.Maximum = 100;
             opacityBar.TickFrequency = 10;
-            opacityBar.SetBounds(430, 146, 220, 34);
+            opacityBar.SetBounds(446, 146, 220, 34);
             opacityBar.Scroll += delegate { opacityVal.Text = opacityBar.Value + "%"; };
             pageGlobal.Controls.Add(opacityBar);
             opacityVal = new Label();
-            opacityVal.SetBounds(656, 154, 60, 20);
+            opacityVal.SetBounds(672, 154, 60, 20);
             pageGlobal.Controls.Add(opacityVal);
 
+            langLabel = new Label();
+            langLabel.Text = L10n.T("global.language");
+            langLabel.SetBounds(368, 192, 74, 20);
+            pageGlobal.Controls.Add(langLabel);
+            langCombo = SkinFields.MakeComboBox(pageGlobal, 446, 188, 175, 26);
+            langCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+            for (int li = 0; li < L10n.SupportedLanguages.Length; li++)
+                langCombo.Items.Add(L10n.SupportedLanguages[li]);
+            langCombo.SelectedIndexChanged += delegate
+            {
+                if (loading || langCombo.SelectedIndex < 0) return;
+                langUserSelected = true;
+                L10n.SetLanguage(L10n.CodeAtIndex(langCombo.SelectedIndex));
+            };
+            langHint = new Label();
+            langHint.Text = L10n.T("global.langApplyHint");
+            langHint.ForeColor = Color.DimGray;
+            langHint.SetBounds(628, 192, 200, 20);
+            pageGlobal.Controls.Add(langHint);
+
             startupChk = new SkinCheckBox();
-            startupChk.Text = "开机自启（登录后自动在后台运行）";
-            startupChk.SetBounds(10, 240, 320, 24);
+            startupChk.Text = L10n.T("global.startup");
+            startupChk.SetBounds(10, 236, 420, 24);
             pageGlobal.Controls.Add(startupChk);
 
-            Button cspBtn = MakeButton("保存并同步到 CSP", 10, 280, 220, 30);
+            cspBtn = MakeButton(L10n.T("global.btnSyncCsp"), 10, 276, 260, 30);
+            cspBtn.Tag = "primary";
             cspBtn.Click += delegate { SaveAndSyncCsp(); };
-            Label cspNote = new Label();
-            cspNote.Text = "先把 CSP 保存并关闭，再点此按钮：\n圆盘扇区的组合键会写入 CSP 当前工作区。";
+            cspNote = new Label();
+            cspNote.Text = L10n.T("global.syncCspNote");
             cspNote.ForeColor = Color.DimGray;
-            cspNote.SetBounds(10, 316, 420, 46);
+            cspNote.SetBounds(10, 310, 560, 44);
             pageGlobal.Controls.Add(cspNote);
 
-            Button aaBtn = MakeButton("CSP 功能库…", 10, 370, 240, 30);
+            aaBtn = MakeButton(L10n.T("global.btnCspLib"), 10, 366, 250, 30);
+            aaBtn.Tag = "primary";
             aaBtn.Click += delegate
             {
                 int keepProfile = current;
                 using (CspFunctionLibraryDialog d = new CspFunctionLibraryDialog(this)) { d.ShowDialog(this); }
                 RestoreProfileAfterDialog(keepProfile);
             };
-            Label aaNote = new Label();
-            aaNote.Text = "点选 CSP 功能放进圆盘空扇区：\n有快捷键就绑定；菜单/自动动作没有才生成复杂组合键。\n工具只用右半边字母 YUIOPHJKLNM 单键；占用会询问替换什么功能（生成时先关闭 CSP）";
+            aaNote = new Label();
+            aaNote.Text = L10n.T("global.cspLibNote");
             aaNote.ForeColor = Color.DimGray;
-            aaNote.SetBounds(10, 406, 240, 80);
+            aaNote.SetBounds(10, 402, 340, 82);
             pageGlobal.Controls.Add(aaNote);
 
-            Button acBtn = MakeButton("自动补全快捷键", 260, 370, 220, 30);
+            acBtn = MakeButton(L10n.T("global.btnAutoComplete"), 368, 366, 260, 30);
             acBtn.Click += delegate { AutoCompleteSectorShortcuts(); };
-            Label acNote = new Label();
-            acNote.Text = "扫描圆盘里还没绑定的扇区：\n标签空着时，填了组合键也会自动反查功能并填上名字；\n有现成快捷键就绑定；菜单/自动动作才生成复杂组合键；工具只用右半边字母 YUIOPHJKLNM 单键，占用会询问替换什么功能（生成时先关闭 CSP）。";
+            acNote = new Label();
+            acNote.Text = L10n.T("global.autoCompleteNote");
             acNote.ForeColor = Color.DimGray;
-            acNote.SetBounds(260, 406, 320, 80);
+            acNote.SetBounds(368, 402, 440, 82);
             pageGlobal.Controls.Add(acNote);
 
+            FlowLayoutPanel githubBar = new FlowLayoutPanel();
+            githubBar.FlowDirection = FlowDirection.LeftToRight;
+            githubBar.WrapContents = true;
+            githubBar.BackColor = Color.Transparent;
+            githubBar.SetBounds(10, 486, 820, 47);
+            githubLabel = new Label();
+            githubLabel.AutoSize = true;
+            githubLabel.ForeColor = Color.DimGray;
+            githubLabel.Margin = new Padding(0, 3, 6, 0);
+            githubLabel.Text = L10n.T("global.githubHint");
+            wheelUpdateLink = new LinkLabel();
+            wheelUpdateLink.AutoSize = true;
+            wheelUpdateLink.Margin = new Padding(0, 3, 14, 0);
+            wheelUpdateLink.Text = L10n.T("global.linkWheelUpdates");
+            wheelUpdateLink.LinkClicked += delegate { OpenExternalUrl(WheelGithubUrl); };
+            githubHomeLink = new LinkLabel();
+            githubHomeLink.AutoSize = true;
+            githubHomeLink.Margin = new Padding(0, 3, 0, 0);
+            githubHomeLink.Text = L10n.T("global.linkAuthorGithub");
+            githubHomeLink.LinkClicked += delegate { OpenExternalUrl(AuthorGithubUrl); };
+            feedbackMailLink = new LinkLabel();
+            feedbackMailLink.AutoSize = true;
+            feedbackMailLink.Margin = new Padding(14, 3, 0, 0);
+            feedbackMailLink.Text = L10n.T("global.linkFeedbackEmail");
+            feedbackMailLink.LinkClicked += delegate { OpenExternalUrl("mailto:" + FeedbackEmail); };
+            githubBar.Controls.Add(githubLabel);
+            githubBar.Controls.Add(wheelUpdateLink);
+            githubBar.Controls.Add(githubHomeLink);
+            githubBar.Controls.Add(feedbackMailLink);
+            pageGlobal.Controls.Add(githubBar);
+
             buttonParent = pageCspTools;
-            Label cspToolsTitle = new Label();
-            cspToolsTitle.Text = "CSP 辅助工具";
+            cspToolsTitle = new Label();
+            cspToolsTitle.Text = L10n.T("csptools.title");
             cspToolsTitle.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
             cspToolsTitle.SetBounds(10, 14, 400, 24);
             pageCspTools.Controls.Add(cspToolsTitle);
 
-            Button bindingBtn = MakeButton("绑定管理…", 10, 50, 220, 30);
+            bindingBtn = MakeButton(L10n.T("csptools.btnBinding"), 10, 50, 250, 30);
             bindingBtn.Click += delegate
             {
                 using (CspBindingManagerDialog d = new CspBindingManagerDialog(this)) { d.ShowDialog(this); }
             };
-            Label bindingNote = new Label();
-            bindingNote.Text = "查看每个扇区绑定了哪个 CSP 功能，并可解除圆盘侧的绑定。";
+            bindingNote = new Label();
+            bindingNote.Text = L10n.T("csptools.bindingNote");
             bindingNote.ForeColor = Color.DimGray;
-            bindingNote.SetBounds(10, 84, 720, 22);
+            bindingNote.SetBounds(10, 84, 760, 24);
             pageCspTools.Controls.Add(bindingNote);
 
-            Button conflictBtn = MakeButton("检查快捷键冲突", 10, 112, 220, 30);
+            conflictBtn = MakeButton(L10n.T("csptools.btnConflict"), 10, 114, 250, 30);
             conflictBtn.Click += delegate { CheckShortcutConflicts(); };
-            Label conflictNote = new Label();
-            conflictNote.Text = "检查圆盘组合键与 CSP、圆盘热键、系统常用键的冲突，并给出空闲示例。";
+            conflictNote = new Label();
+            conflictNote.Text = L10n.T("csptools.conflictNote");
             conflictNote.ForeColor = Color.DimGray;
-            conflictNote.SetBounds(10, 146, 720, 22);
+            conflictNote.SetBounds(10, 148, 760, 24);
             pageCspTools.Controls.Add(conflictNote);
 
-            Button backupBtn = MakeButton("CSP 备份/还原…", 10, 174, 220, 30);
+            backupBtn = MakeButton(L10n.T("csptools.btnBackup"), 10, 178, 250, 30);
             backupBtn.Click += delegate
             {
                 using (CspBackupDialog d = new CspBackupDialog(this)) { d.ShowDialog(this); }
             };
-            Label backupNote = new Label();
-            backupNote.Text = "查看自动写入 CSP 时留下的备份；最新备份在最上面，可一键恢复。\n恢复前需要先保存并关闭 CSP；只还原 CSP 工作区，圆盘配置不会回退。";
+            backupNote = new Label();
+            backupNote.Text = L10n.T("csptools.backupNote");
             backupNote.ForeColor = Color.DimGray;
-            backupNote.SetBounds(10, 208, 760, 44);
+            backupNote.SetBounds(10, 212, 760, 48);
             pageCspTools.Controls.Add(backupNote);
 
-            Label cspToolsFooter = new Label();
-            cspToolsFooter.Text = "需要添加普通功能时，可在「全局」页用「CSP 功能库…」点选，或用「自动补全快捷键」按标签/组合键识别。";
+            cspToolsFooter = new Label();
+            cspToolsFooter.Text = L10n.T("csptools.footer");
             cspToolsFooter.ForeColor = Color.DimGray;
-            cspToolsFooter.SetBounds(10, 270, 780, 40);
+            cspToolsFooter.SetBounds(10, 274, 780, 44);
             pageCspTools.Controls.Add(cspToolsFooter);
 
             buttonParent = this;
-            Button saveBtn = MakeButton("保存并应用", 490, 742, 110, 30);
-            saveBtn.Click += delegate { SaveAndApply(); };
-            Button previewBtn = MakeButton("预览圆盘", 606, 742, 90, 30);
-            previewBtn.Click += delegate { PreviewCurrent(); };
-            Button quitBtn = MakeButton("退出程序", 702, 742, 80, 30);
-            quitBtn.Click += delegate { app.ExitApp(); };
-            Button closeBtn = MakeButton("关闭窗口", 788, 742, 80, 30);
-            closeBtn.Click += delegate { Hide(); };
-            Button tutorialBtn = MakeButton("总教程索引", 378, 742, 106, 30);
+            tutorialBtn = MakeButton(L10n.T("bottom.btnTutorial"), 306, 742, 132, 30);
             tutorialBtn.Click += delegate { TutorialService.ShowIndex(this, null); };
-            Label hoverHint = new Label();
-            hoverHint.Text = "悬停 2 秒看小教程；点右侧看全部";
+            saveBtn = MakeButton(L10n.T("bottom.btnSave"), 444, 742, 132, 30);
+            saveBtn.Tag = "primary";
+            saveBtn.Click += delegate { SaveAndApply(); };
+            previewBtn = MakeButton(L10n.T("bottom.btnPreview"), 582, 742, 102, 30);
+            previewBtn.Click += delegate { PreviewCurrent(); };
+            quitBtn = MakeButton(L10n.T("bottom.btnQuit"), 690, 742, 92, 30);
+            quitBtn.Click += delegate { app.ExitApp(); };
+            closeBtn = MakeButton(L10n.T("bottom.btnClose"), 788, 742, 92, 30);
+            closeBtn.Click += delegate { L10n.ApplyConfigured(cfg.Language, true); Hide(); };
+            hoverHint = new Label();
+            hoverHint.Text = L10n.T("bottom.hoverHint");
             hoverHint.ForeColor = Color.DimGray;
-            hoverHint.SetBounds(10, 748, 360, 20);
+            hoverHint.SetBounds(12, 748, 290, 20);
             Controls.Add(hoverHint);
 
             TutorialService.Attach(profileList, "profiles");
@@ -2425,14 +2599,14 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             TutorialService.Attach(leftLabel, "profiles");
             TutorialService.Attach(nameBox, "profiles");
             TutorialService.Attach(hotkeyBox, "hotkey");
-            TutorialService.Attach(recHk, "hotkey");
-            TutorialService.Attach(hint, "wheel");
+            TutorialService.Attach(recHkBtn, "hotkey");
+            TutorialService.Attach(hintLabel, "wheel");
             TutorialService.Attach(nameLabel, "profiles");
             TutorialService.Attach(hkLabel, "hotkey");
             TutorialService.Attach(appLabel, "whitelist");
             TutorialService.Attach(appCombo, "whitelist");
-            TutorialService.Attach(addApp, "whitelist");
-            TutorialService.Attach(delApp, "whitelist");
+            TutorialService.Attach(addAppBtn, "whitelist");
+            TutorialService.Attach(delAppBtn, "whitelist");
             TutorialService.Attach(appList, "whitelist");
             TutorialService.Attach(modeLabel, "mode");
             TutorialService.Attach(modeCombo, "mode");
@@ -2446,6 +2620,9 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             TutorialService.Attach(radiusBar, "sliders");
             TutorialService.Attach(oLabel, "sliders");
             TutorialService.Attach(opacityBar, "sliders");
+            TutorialService.Attach(langLabel, "language");
+            TutorialService.Attach(langCombo, "language");
+            TutorialService.Attach(langHint, "language");
             TutorialService.Attach(startupChk, "startup");
             TutorialService.Attach(cspBtn, "cspSync");
             TutorialService.Attach(cspNote, "cspSync");
@@ -2467,6 +2644,9 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             TutorialService.Attach(closeBtn, "exit");
             TutorialService.Attach(tutorialBtn, "tutorial");
             TutorialService.Attach(hoverHint, "tutorial");
+
+            L10n.LanguageChanged += OnLanguageChanged;
+            FormClosed += delegate { L10n.LanguageChanged -= OnLanguageChanged; };
 
             ReloadFromConfig();
             Logger.Write("SettingsForm ctor handle=0x" + Handle.ToInt64().ToString("X"));
@@ -2591,14 +2771,21 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
         public void ReloadFromConfig()
         {
             cfg = app.CurrentConfig;
+            cfg.Normalize();
+            workingPresets = new List<ConfigPreset>();
+            foreach (ConfigPreset cp in cfg.Presets) workingPresets.Add(cp.Clone());
+            activePresetIndex = (cfg.ActivePreset >= 0 && cfg.ActivePreset < workingPresets.Count) ? cfg.ActivePreset : 0;
             working = new List<Profile>();
-            foreach (Profile p in cfg.Profiles) working.Add(p.Clone());
+            foreach (Profile p in workingPresets[activePresetIndex].Profiles) working.Add(p.Clone());
             current = 0;
 
             loading = true;
+            RefreshPresetCombo();
             modeCombo.SelectedIndex = cfg.ToggleMode ? 1 : 0;
             themeCombo.SelectedIndex = SkinManager.IndexOf(cfg.Skin);
             fontCombo.SelectedIndex = SkinFonts.FontIndexOf(cfg.Font);
+            langUserSelected = !string.IsNullOrEmpty(cfg.Language);
+            if (langCombo != null) langCombo.SelectedIndex = L10n.CurrentIndex;
             radiusBar.Value = Math.Max(100, Math.Min(300, cfg.Radius));
             opacityBar.Value = (int)Math.Max(40, Math.Min(100, Math.Round(cfg.Opacity * 100)));
             radiusVal.Text = radiusBar.Value.ToString();
@@ -2650,6 +2837,122 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             }
         }
 
+        void OnLanguageChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke((MethodInvoker)delegate { ApplyLanguageToUi(); }); }
+                catch { }
+                return;
+            }
+            ApplyLanguageToUi();
+        }
+
+        public void ApplyLanguageToUi()
+        {
+            bool prevLoading = loading;
+            loading = true;
+            try
+            {
+                Text = L10n.T("app.name");
+                if (pageDisc != null) pageDisc.Text = L10n.T("tab.wheel");
+                if (pageGlobal != null) pageGlobal.Text = L10n.T("tab.global");
+                if (pageCspTools != null) pageCspTools.Text = L10n.T("tab.cspTools");
+
+                if (presetLabel != null) presetLabel.Text = L10n.T("preset.label");
+                if (presetNewBtn != null) presetNewBtn.Text = L10n.T("preset.btnNew");
+                if (presetRenBtn != null) presetRenBtn.Text = L10n.T("preset.btnRename");
+                if (presetDelBtn != null) presetDelBtn.Text = L10n.T("preset.btnDelete");
+                if (exportPkgBtn != null) exportPkgBtn.Text = L10n.T("pkg.btnExport");
+                if (importPkgBtn != null) importPkgBtn.Text = L10n.T("pkg.btnImport");
+                if (pkgHintLabel != null) pkgHintLabel.Text = L10n.T("pkg.hint");
+                if (leftLabel != null) leftLabel.Text = L10n.T("wheel.listTitle");
+                if (newBtn != null) newBtn.Text = L10n.T("wheel.btnNew");
+                if (dupBtn != null) dupBtn.Text = L10n.T("wheel.btnDup");
+                if (delBtn != null) delBtn.Text = L10n.T("wheel.btnDel");
+                if (hintLabel != null) hintLabel.Text = L10n.T("wheel.hint");
+                if (nameLabel != null) nameLabel.Text = L10n.T("wheel.name");
+                if (hkLabel != null) hkLabel.Text = L10n.T("wheel.hotkey");
+                if (recHkBtn != null) recHkBtn.Text = (recordingButton == recHkBtn) ? L10n.T("wheel.btnRecording") : L10n.T("wheel.btnRecHotkey");
+                for (int i = 0; i < 8; i++)
+                {
+                    if (recButtons[i] != null) recButtons[i].Text = (recordingButton == recButtons[i]) ? L10n.T("wheel.btnRecording") : L10n.T("wheel.btnRec");
+                    if (clearButtons[i] != null) clearButtons[i].Text = L10n.T("wheel.btnClear");
+                }
+
+                if (appLabel != null) appLabel.Text = L10n.T("global.whitelistTitle");
+                if (addAppBtn != null) addAppBtn.Text = L10n.T("global.btnAdd");
+                if (delAppBtn != null) delAppBtn.Text = L10n.T("global.btnDel");
+                if (modeLabel != null) modeLabel.Text = L10n.T("global.mode");
+                if (modeCombo != null)
+                {
+                    int mi = modeCombo.SelectedIndex;
+                    modeCombo.Items.Clear();
+                    modeCombo.Items.Add(L10n.T("global.modeHold"));
+                    modeCombo.Items.Add(L10n.T("global.modeToggle"));
+                    modeCombo.SelectedIndex = (mi >= 0 && mi < modeCombo.Items.Count) ? mi : 0;
+                }
+                if (themeLabel != null) themeLabel.Text = L10n.T("global.skin");
+                if (themeCombo != null)
+                {
+                    int si = themeCombo.SelectedIndex;
+                    themeCombo.Items.Clear();
+                    foreach (SkinPalette sp in SkinManager.All) themeCombo.Items.Add(sp.Name);
+                    themeCombo.SelectedIndex = (si >= 0 && si < themeCombo.Items.Count) ? si : 0;
+                }
+                if (skinHint != null) skinHint.Text = L10n.T("global.applyAfterSave");
+                if (fontLabel != null) fontLabel.Text = L10n.T("global.font");
+                if (fontCombo != null)
+                {
+                    int fi = fontCombo.SelectedIndex;
+                    fontCombo.Items.Clear();
+                    foreach (string fn in SkinFonts.GetFontChoiceNames()) fontCombo.Items.Add(fn);
+                    fontCombo.SelectedIndex = (fi >= 0 && fi < fontCombo.Items.Count) ? fi : 0;
+                }
+                if (fontHint != null) fontHint.Text = L10n.T("global.applyAfterSave");
+                if (rLabel != null) rLabel.Text = L10n.T("global.radius");
+                if (oLabel != null) oLabel.Text = L10n.T("global.opacity");
+                if (langLabel != null) langLabel.Text = L10n.T("global.language");
+                if (langCombo != null) langCombo.SelectedIndex = L10n.CurrentIndex;
+                if (langHint != null) langHint.Text = L10n.T("global.langApplyHint");
+                if (startupChk != null) startupChk.Text = L10n.T("global.startup");
+                if (cspBtn != null) cspBtn.Text = L10n.T("global.btnSyncCsp");
+                if (cspNote != null) cspNote.Text = L10n.T("global.syncCspNote");
+                if (aaBtn != null) aaBtn.Text = L10n.T("global.btnCspLib");
+                if (aaNote != null) aaNote.Text = L10n.T("global.cspLibNote");
+                if (acBtn != null) acBtn.Text = L10n.T("global.btnAutoComplete");
+                if (acNote != null) acNote.Text = L10n.T("global.autoCompleteNote");
+                if (githubLabel != null) githubLabel.Text = L10n.T("global.githubHint");
+                if (wheelUpdateLink != null) wheelUpdateLink.Text = L10n.T("global.linkWheelUpdates");
+                if (githubHomeLink != null) githubHomeLink.Text = L10n.T("global.linkAuthorGithub");
+                if (feedbackMailLink != null) feedbackMailLink.Text = L10n.T("global.linkFeedbackEmail");
+
+                if (cspToolsTitle != null) cspToolsTitle.Text = L10n.T("csptools.title");
+                if (bindingBtn != null) bindingBtn.Text = L10n.T("csptools.btnBinding");
+                if (bindingNote != null) bindingNote.Text = L10n.T("csptools.bindingNote");
+                if (conflictBtn != null) conflictBtn.Text = L10n.T("csptools.btnConflict");
+                if (conflictNote != null) conflictNote.Text = L10n.T("csptools.conflictNote");
+                if (backupBtn != null) backupBtn.Text = L10n.T("csptools.btnBackup");
+                if (backupNote != null) backupNote.Text = L10n.T("csptools.backupNote");
+                if (cspToolsFooter != null) cspToolsFooter.Text = L10n.T("csptools.footer");
+
+                if (saveBtn != null) saveBtn.Text = L10n.T("bottom.btnSave");
+                if (previewBtn != null) previewBtn.Text = L10n.T("bottom.btnPreview");
+                if (quitBtn != null) quitBtn.Text = L10n.T("bottom.btnQuit");
+                if (closeBtn != null) closeBtn.Text = L10n.T("bottom.btnClose");
+                if (tutorialBtn != null) tutorialBtn.Text = L10n.T("bottom.btnTutorial");
+                if (hoverHint != null) hoverHint.Text = L10n.T("bottom.hoverHint");
+
+                TutorialService.RefreshTooltips();
+                Invalidate(true);
+            }
+            finally
+            {
+                loading = prevLoading;
+            }
+        }
+
         void FillAppCombo()
         {
             appCombo.Items.Clear();
@@ -2677,7 +2980,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
         {
             loading = true;
             profileList.Items.Clear();
-            foreach (Profile p in working) profileList.Items.Add(string.IsNullOrEmpty(p.Name) ? "(未命名)" : p.Name);
+            foreach (Profile p in working) profileList.Items.Add(string.IsNullOrEmpty(p.Name) ? L10n.T("common.unnamed") : p.Name);
             if (working.Count > 0)
             {
                 current = Math.Max(0, Math.Min(current, working.Count - 1));
@@ -2731,7 +3034,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
         {
             Commit();
             Profile p = new Profile();
-            p.Name = "圆盘 " + (working.Count + 1);
+            p.Name = L10n.F("wheel.newProfileName", working.Count + 1);
             working.Add(p);
             current = working.Count - 1;
             RefreshProfileList();
@@ -2742,7 +3045,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
         {
             Commit();
             Profile p = working[current].Clone();
-            p.Name = p.Name + " 副本";
+            p.Name = L10n.F("wheel.dupProfileName", p.Name);
             p.Hotkey = "";
             working.Insert(current + 1, p);
             current = current + 1;
@@ -2762,10 +3065,10 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
 
         void StartRecording(TextBox target, Button btn)
         {
-            if (recordingButton != null) recordingButton.Text = "录制";
+            if (recordingButton != null) recordingButton.Text = (recordingButton == recHkBtn) ? L10n.T("wheel.btnRecHotkey") : L10n.T("wheel.btnRec");
             recordingTarget = target;
             recordingButton = btn;
-            btn.Text = "按键中…";
+            btn.Text = L10n.T("wheel.btnRecording");
             Focus();
         }
 
@@ -2869,12 +3172,8 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                         string oldName = BindingNameForItem(it);
                         string newName = string.IsNullOrEmpty(match.Name) ? (match.Kind == "tool" ? match.ToolUuid : match.Command) : match.Name;
                         DialogResult r = MessageBox.Show(
-                            "新快捷键 " + newCombo + " 在 CSP 里对应「" + newName + "」。\n" +
-                            "这个扇区当前绑定的是「" + oldName + "」。\n\n" +
-                            "是：改绑到「" + newName + "」\n" +
-                            "否：保留「" + oldName + "」（以后同步时会把它的快捷键改成新快捷键，可能和「" + newName + "」冲突）\n" +
-                            "取消：不修改当前扇区的快捷键",
-                            "歪的魔幻轮盘", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                            L10n.F("msg.rebindPrompt", newCombo, newName, oldName),
+                            L10n.T("app.name"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
                         if (r == DialogResult.Cancel) return false;
                         if (r == DialogResult.Yes)
                         {
@@ -2901,7 +3200,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 string k; int m;
                 k = CspWorkspace.KeyForCombo(p.Hotkey, out m);
                 if (k != null && m == mods && k.Equals(key, StringComparison.OrdinalIgnoreCase))
-                    conflicts.Add("圆盘热键「" + p.Hotkey + "」（" + p.Name + "）");
+                    conflicts.Add(L10n.F("msg.conflictHotkeyItem", p.Hotkey, p.Name));
                 for (int i = 0; i < p.Items.Count; i++)
                 {
                     if (pi == current && i == idx) continue;
@@ -2909,7 +3208,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                     if (string.IsNullOrEmpty(other.Combo)) continue;
                     k = CspWorkspace.KeyForCombo(other.Combo, out m);
                     if (k != null && m == mods && k.Equals(key, StringComparison.OrdinalIgnoreCase))
-                        conflicts.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区（" + (string.IsNullOrEmpty(other.Label) ? "无标签" : other.Label) + "）");
+                        conflicts.Add(L10n.F("msg.conflictSectorItem", p.Name, i + 1, string.IsNullOrEmpty(other.Label) ? L10n.T("common.noLabelPlain") : other.Label));
                 }
             }
             if (conflicts.Count == 0) return true;
@@ -2928,21 +3227,18 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             }
 
             StringBuilder sb = new StringBuilder();
-            sb.Append("快捷键 " + combo + " 和下面的圆盘键冲突：\n");
+            sb.Append(L10n.F("msg.conflictHeader", combo));
             foreach (string c in conflicts) sb.Append("· " + c + "\n");
             if (!string.IsNullOrEmpty(suggestion))
             {
-                sb.Append("\n要改用空闲的 " + suggestion + " 吗？\n");
-                sb.Append("是：换成 " + suggestion + "\n");
-                sb.Append("否：保留这个快捷键\n");
-                sb.Append("取消：恢复原来的快捷键");
-                DialogResult r = MessageBox.Show(sb.ToString(), "歪的魔幻轮盘", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                sb.Append(L10n.F("msg.conflictSuggest", suggestion));
+                DialogResult r = MessageBox.Show(sb.ToString(), L10n.T("app.name"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
                 if (r == DialogResult.Cancel) return false;
                 if (r == DialogResult.Yes) comboBoxes[idx].Text = suggestion;
                 return true;
             }
-            sb.Append("\n没有找到空闲的替代快捷键。\n是：仍然保留；否：恢复原来的快捷键");
-            if (MessageBox.Show(sb.ToString(), "歪的魔幻轮盘", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.No) return false;
+            sb.Append(L10n.T("msg.conflictNoSuggest"));
+            if (MessageBox.Show(sb.ToString(), L10n.T("app.name"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.No) return false;
             return true;
         }
 
@@ -2957,7 +3253,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
 
         void FinishRecording()
         {
-            if (recordingButton != null) recordingButton.Text = "录制";
+            if (recordingButton != null) recordingButton.Text = (recordingButton == recHkBtn) ? L10n.T("wheel.btnRecHotkey") : L10n.T("wheel.btnRec");
             recordingTarget = null;
             recordingButton = null;
             Focus();
@@ -3011,13 +3307,13 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 int m, v;
                 if (!ComboParser.Parse(p.Hotkey, out m, out v))
                 {
-                    MessageBox.Show("圆盘「" + (string.IsNullOrEmpty(p.Name) ? "(未命名)" : p.Name) + "」还没有录制热键。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(L10n.F("msg.profileNoHotkey", string.IsNullOrEmpty(p.Name) ? L10n.T("common.unnamed") : p.Name), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return false;
                 }
                 string sig = m + ":" + v;
                 if (used.Contains(sig))
                 {
-                    MessageBox.Show("热键「" + p.Hotkey + "」被多个圆盘占用了，请改一个。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(L10n.F("msg.hotkeyDuplicate", p.Hotkey), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return false;
                 }
                 used.Add(sig);
@@ -3031,14 +3327,161 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             if (skinIndex < 0) skinIndex = 0;
             c.Skin = SkinManager.IdAt(skinIndex);
             c.Font = SkinFonts.FontIdAt(fontCombo.SelectedIndex);
+            c.Language = (langUserSelected && langCombo != null && langCombo.SelectedIndex >= 0)
+                ? L10n.CodeAtIndex(langCombo.SelectedIndex)
+                : L10n.NormalizeCode(cfg.Language);
             c.TutorialSeen = cfg.TutorialSeen;
             c.LightTheme = !SkinManager.Get(c.Skin).IsDark;
             c.ReleaseApply = true;
             c.Radius = radiusBar.Value;
             c.Opacity = opacityBar.Value / 100.0;
+            SyncWorkingToActivePreset(false);
+            c.Presets = new List<ConfigPreset>();
+            foreach (ConfigPreset cp in workingPresets) c.Presets.Add(cp.Clone());
+            c.ActivePreset = (activePresetIndex >= 0 && activePresetIndex < c.Presets.Count) ? activePresetIndex : 0;
             c.Profiles = new List<Profile>();
-            foreach (Profile p in working) c.Profiles.Add(p);
+            foreach (Profile p in working) c.Profiles.Add(p.Clone());
+            c.Normalize();
             return true;
+        }
+
+        void RefreshPresetCombo()
+        {
+            if (presetCombo == null) return;
+            bool prev = loading;
+            loading = true;
+            try
+            {
+                presetCombo.Items.Clear();
+                foreach (ConfigPreset cp in workingPresets)
+                    presetCombo.Items.Add(cp.Name);
+                if (activePresetIndex >= 0 && activePresetIndex < presetCombo.Items.Count)
+                    presetCombo.SelectedIndex = activePresetIndex;
+            }
+            finally
+            {
+                loading = prev;
+            }
+        }
+
+        void SyncWorkingToActivePreset(bool commitFirst)
+        {
+            if (commitFirst) Commit();
+            if (workingPresets == null || workingPresets.Count == 0) return;
+            if (activePresetIndex < 0 || activePresetIndex >= workingPresets.Count) activePresetIndex = 0;
+            List<Profile> copy = new List<Profile>();
+            foreach (Profile p in working) copy.Add(p.Clone());
+            workingPresets[activePresetIndex].Profiles = copy;
+        }
+
+        void SavePresetsQuick()
+        {
+            Config c;
+            if (!BuildConfig(out c, false)) return;
+            try { c.Save(jsonPath); }
+            catch { return; }
+            app.ApplyConfig(c);
+        }
+
+        void OnPresetSelected(object sender, EventArgs e)
+        {
+            if (loading || presetCombo == null) return;
+            int idx = presetCombo.SelectedIndex;
+            if (idx < 0 || idx >= workingPresets.Count || idx == activePresetIndex) return;
+            SyncWorkingToActivePreset(true);
+            activePresetIndex = idx;
+            working = new List<Profile>();
+            foreach (Profile p in workingPresets[activePresetIndex].Profiles) working.Add(p.Clone());
+            current = 0;
+            RefreshProfileList();
+            LoadProfile(0);
+            SavePresetsQuick();
+        }
+
+        void AddPreset()
+        {
+            string defName = L10n.F("preset.numberedName", workingPresets.Count + 1);
+            string name = PresetPackageManager.PromptText(this, L10n.T("preset.promptNewTitle"), L10n.T("preset.promptNewMsg"), defName);
+            if (string.IsNullOrEmpty(name)) return;
+            SyncWorkingToActivePreset(true);
+            ConfigPreset cp = new ConfigPreset();
+            cp.Name = name;
+            cp.Profiles = new List<Profile>();
+            cp.Profiles.Add(Config.CreateDefaultProfile());
+            workingPresets.Add(cp);
+            activePresetIndex = workingPresets.Count - 1;
+            working = new List<Profile>();
+            foreach (Profile p in cp.Profiles) working.Add(p.Clone());
+            current = 0;
+            RefreshPresetCombo();
+            RefreshProfileList();
+            LoadProfile(0);
+            SavePresetsQuick();
+        }
+
+        void RenamePreset()
+        {
+            if (activePresetIndex < 0 || activePresetIndex >= workingPresets.Count) return;
+            string name = PresetPackageManager.PromptText(this, L10n.T("preset.promptRenameTitle"), L10n.T("preset.promptRenameMsg"), workingPresets[activePresetIndex].Name);
+            if (string.IsNullOrEmpty(name)) return;
+            workingPresets[activePresetIndex].Name = name;
+            RefreshPresetCombo();
+            SavePresetsQuick();
+        }
+
+        void DeletePreset()
+        {
+            if (workingPresets.Count <= 1)
+            {
+                MessageBox.Show(this, L10n.T("preset.cannotDeleteLast"), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            ConfigPreset cur = workingPresets[activePresetIndex];
+            int wheelCount = cur.Profiles != null ? cur.Profiles.Count : 0;
+            if (MessageBox.Show(this, L10n.F("preset.confirmDelete", cur.Name, wheelCount), L10n.T("app.name"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+            workingPresets.RemoveAt(activePresetIndex);
+            if (activePresetIndex >= workingPresets.Count) activePresetIndex = workingPresets.Count - 1;
+            working = new List<Profile>();
+            foreach (Profile p in workingPresets[activePresetIndex].Profiles) working.Add(p.Clone());
+            current = 0;
+            RefreshPresetCombo();
+            RefreshProfileList();
+            LoadProfile(0);
+            SavePresetsQuick();
+        }
+
+        void ExportConfigPackage()
+        {
+            Config c;
+            if (!BuildConfig(out c)) return;
+            PresetPackageManager.ExportInteractive(this, c);
+        }
+
+        void ImportConfigPackage()
+        {
+            Config currentCfg;
+            if (!BuildConfig(out currentCfg))
+            {
+                currentCfg = cfg;
+            }
+            Config imported = PresetPackageManager.ImportInteractive(this, currentCfg);
+            if (imported == null) return;
+            try { imported.Save(jsonPath); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, L10n.F("msg.saveFailed", ex.Message), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            app.ApplyConfig(imported);
+            SkinManager.SetCurrent(imported.Skin);
+            SkinManager.SetFont(imported.Font);
+            SkinManager.ApplyToForm(this);
+            if (skinHeader != null)
+            {
+                skinHeader.Image = SkinManager.LoadHeader(SkinManager.CurrentId);
+                skinHeader.BackColor = SkinManager.Current.Bg;
+            }
         }
 
         void SaveAndApply()
@@ -3048,19 +3491,19 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             try { c.Save(jsonPath); }
             catch (Exception ex)
             {
-                MessageBox.Show("保存配置失败：" + ex.Message, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(L10n.F("common.saveFailed", ex.Message), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             app.ApplyConfig(c);
             StartupMgr.Set(startupChk.Checked);
-            MessageBox.Show("已保存并生效。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(L10n.T("msg.saveSuccess"), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         void SaveAndSyncCsp()
         {
             if (CspWorkspace.IsCspRunning())
             {
-                MessageBox.Show("检测到 CLIP STUDIO PAINT 正在运行。\n请先在 CSP 里保存文件并关闭 CSP，然后再点「保存并同步到 CSP」。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(L10n.T("msg.syncCspRunning"), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             Config c;
@@ -3068,18 +3511,18 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             string msg;
             if (!CspWorkspace.Sync(c, null, out msg))
             {
-                MessageBox.Show(msg, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(msg, L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             try { c.Save(jsonPath); }
             catch (Exception ex)
             {
-                MessageBox.Show("已写入 CSP，但保存圆盘配置失败：" + ex.Message, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(L10n.F("msg.syncSaveWheelFailed", ex.Message), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             app.ApplyConfig(c);
             StartupMgr.Set(startupChk.Checked);
-            MessageBox.Show(msg, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(msg, L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         class AutoPlanItem
@@ -3176,11 +3619,11 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             {
                 if (tool)
                 {
-                    if (f.Kind == "tool" && string.Equals(f.ToolUuid, id, StringComparison.OrdinalIgnoreCase)) return f.Name;
+                    if (f.Kind == "tool" && string.Equals(f.ToolUuid, id, StringComparison.OrdinalIgnoreCase)) return L10n.CommandName(f);
                 }
                 else
                 {
-                    if (f.Kind != "tool" && string.Equals(f.Command, id, StringComparison.OrdinalIgnoreCase)) return f.Name;
+                    if (f.Kind != "tool" && string.Equals(f.Command, id, StringComparison.OrdinalIgnoreCase)) return L10n.CommandName(f);
                 }
             }
             return null;
@@ -3275,14 +3718,14 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
         static string CommandDisplayName(List<CspFunction> funcs, string command)
         {
             foreach (CspFunction f in funcs)
-                if (f.Kind != "tool" && string.Equals(f.Command, command, StringComparison.OrdinalIgnoreCase)) return f.Name;
+                if (f.Kind != "tool" && string.Equals(f.Command, command, StringComparison.OrdinalIgnoreCase)) return L10n.CommandName(f);
             return command;
         }
 
         static string ToolDisplayName(List<CspFunction> funcs, string uuid)
         {
             foreach (CspFunction f in funcs)
-                if (f.Kind == "tool" && string.Equals(f.ToolUuid, uuid, StringComparison.OrdinalIgnoreCase)) return f.Name;
+                if (f.Kind == "tool" && string.Equals(f.ToolUuid, uuid, StringComparison.OrdinalIgnoreCase)) return L10n.CommandName(f);
             return uuid;
         }
 
@@ -3294,7 +3737,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             List<CspWorkspace.Row> rows = CspWorkspace.GetCurrentRows(null, out file, out wsName, out err);
             if (rows.Count == 0)
             {
-                MessageBox.Show("读取 CSP 当前工作区失败：" + err, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(L10n.F("msg.autoReadWsFailed", err), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             List<CspWorkspace.ToolRow> tools = CspWorkspace.GetCurrentToolRows(null, out file, out wsName, out err);
@@ -3303,14 +3746,25 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             Dictionary<string, List<CspFunction>> aliasMap = new Dictionary<string, List<CspFunction>>();
             foreach (CspFunction f in funcs)
             {
-                if (f.Aliases == null) continue;
-                foreach (string a in f.Aliases)
+                if (f.Aliases != null)
                 {
-                    string k = CspFunctionCatalog.Norm(a);
+                    foreach (string a in f.Aliases)
+                    {
+                        string k = CspFunctionCatalog.Norm(a);
+                        if (k.Length == 0) continue;
+                        List<CspFunction> l;
+                        if (!aliasMap.TryGetValue(k, out l)) { l = new List<CspFunction>(); aliasMap[k] = l; }
+                        l.Add(f);
+                    }
+                }
+                List<string> locNames = L10n.AllLocalizedNames(f);
+                for (int li = 0; li < locNames.Count; li++)
+                {
+                    string k = CspFunctionCatalog.Norm(locNames[li]);
                     if (k.Length == 0) continue;
                     List<CspFunction> l;
                     if (!aliasMap.TryGetValue(k, out l)) { l = new List<CspFunction>(); aliasMap[k] = l; }
-                    l.Add(f);
+                    if (!l.Contains(f)) l.Add(f);
                 }
             }
 
@@ -3357,7 +3811,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
 
                             if (plannedFunctions.Contains(funcSig))
                             {
-                                if (unmatchedCount < 30) unmatched.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区「" + it.Label + "」与前面的扇区是同一个功能，未重复处理");
+                                if (unmatchedCount < 30) unmatched.Add(L10n.F("msg.autoDupFunc", p.Name, i + 1, it.Label));
                                 unmatchedCount++;
                                 handled = true;
                             }
@@ -3365,7 +3819,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                             {
                                 // Function already has a CSP shortcut: bind the wheel sector to it.
                                 AutoPlanItem pi = new AutoPlanItem();
-                                pi.Profile = p; pi.Item = it; pi.FunctionName = f.Name; pi.Kind = f.Kind;
+                                pi.Profile = p; pi.Item = it; pi.FunctionName = L10n.CommandName(f); pi.Kind = f.Kind;
                                 pi.Command = f.Command; pi.Type = f.Kind == "tool" ? "tool" : currentType; pi.ToolUuid = f.ToolUuid;
                                 pi.NewKey = currentKey; pi.NewMod = currentMod;
                                 pi.NewCombo = f.Kind == "tool" ? currentKey : CspWorkspace.ComboText(currentKey, currentMod);
@@ -3379,7 +3833,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                                 // Function has no CSP shortcut. Reuse the sector's own combo if it is free,
                                 // otherwise generate a new free one and write it into CSP.
                                 AutoPlanItem pi = new AutoPlanItem();
-                                pi.Profile = p; pi.Item = it; pi.FunctionName = f.Name; pi.Kind = f.Kind;
+                                pi.Profile = p; pi.Item = it; pi.FunctionName = L10n.CommandName(f); pi.Kind = f.Kind;
                                 pi.Command = f.Command; pi.Type = f.Kind == "tool" ? "tool" : currentType; pi.ToolUuid = f.ToolUuid;
                                 pi.Generate = true;
                                 bool ok = false;
@@ -3442,9 +3896,9 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                                     if (unmatchedCount < 30)
                                     {
                                         if (f.Kind == "tool")
-                                            unmatched.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区「" + it.Label + "」：字母键盘右半边（YUIOPHJKLNM）没有可用单键（都跟圆盘冲突，或本次已分配完），未自动生成工具快捷键");
+                                            unmatched.Add(L10n.F("msg.autoNoRightKey", p.Name, i + 1, it.Label));
                                         else
-                                            unmatched.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区「" + it.Label + "」找不到可用的空闲快捷键");
+                                            unmatched.Add(L10n.F("msg.autoNoFreeKey", p.Name, i + 1, it.Label));
                                     }
                                     unmatchedCount++;
                                     handled = true;
@@ -3478,7 +3932,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                     if (!handled)
                     {
                         if (unmatchedCount < 30)
-                            unmatched.Add("「" + p.Name + "」第 " + (i + 1) + " 个扇区「" + (string.IsNullOrEmpty(it.Label) ? "(无标签)" : it.Label) + "」");
+                            unmatched.Add(L10n.F("msg.autoUnmatchedItem", p.Name, i + 1, string.IsNullOrEmpty(it.Label) ? L10n.T("common.noLabel") : it.Label));
                         unmatchedCount++;
                     }
                 }
@@ -3486,48 +3940,46 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
 
             StringBuilder sb = new StringBuilder();
             if (plan.Count == 0)
-                sb.Append("没有可自动处理的扇区。");
+                sb.Append(L10n.T("msg.autoNone"));
             else
             {
-                sb.Append("计划自动处理 " + plan.Count + " 个扇区：\n");
+                sb.Append(L10n.F("msg.autoPlanHeader", plan.Count));
                 foreach (AutoPlanItem pi in plan)
                 {
-                    sb.Append("· " + pi.Profile.Name + " / " + (string.IsNullOrEmpty(pi.Item.Label) ? "(无标签)" : pi.Item.Label) + " → " + pi.FunctionName);
+                    sb.Append("· " + pi.Profile.Name + " / " + (string.IsNullOrEmpty(pi.Item.Label) ? L10n.T("common.noLabel") : pi.Item.Label) + " → " + pi.FunctionName);
                     if (pi.Generate)
                     {
-                        sb.Append("（生成新快捷键 " + pi.NewCombo);
-                        if (pi.ReplaceOwnerUuids.Count > 0) sb.Append("；会替换 " + pi.ReplaceOwnerText + " 的 " + pi.NewKey);
-                        sb.Append("）");
+                        sb.Append(L10n.F("msg.autoPlanItemGen", pi.NewCombo));
+                        if (pi.ReplaceOwnerUuids.Count > 0) sb.Append(L10n.F("msg.autoPlanItemGenReplace", pi.ReplaceOwnerText, pi.NewKey));
+                        sb.Append(L10n.T("msg.autoPlanItemClose"));
                     }
-                    else sb.Append("（使用现有快捷键 " + pi.NewCombo + "）");
+                    else sb.Append(L10n.F("msg.autoPlanItemUse", pi.NewCombo));
                     sb.Append("\n");
                 }
             }
             if (unmatchedCount > 0)
             {
-                sb.Append("\n未识别/未处理 " + unmatchedCount + " 个扇区（例如：");
-                sb.Append(string.Join("、", unmatched.GetRange(0, Math.Min(5, unmatched.Count)).ToArray()));
-                sb.Append("）。");
+                sb.Append(L10n.F("msg.autoUnmatchedSummary", unmatchedCount, string.Join(L10n.T("common.listSep"), unmatched.GetRange(0, Math.Min(5, unmatched.Count)).ToArray())));
             }
 
             bool needWrite = false;
             foreach (AutoPlanItem pi in plan) if (pi.Generate) { needWrite = true; break; }
             if (needWrite && CspWorkspace.IsCspRunning())
             {
-                MessageBox.Show(sb.ToString() + "\n\n其中有需要生成的新快捷键，但 CSP 正在运行。\n请先在 CSP 里保存文件并关闭 CSP，然后再点一次「自动补全快捷键」。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(sb.ToString() + L10n.T("msg.autoCspRunning"), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             if (plan.Count == 0)
             {
-                MessageBox.Show(sb.ToString(), "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(sb.ToString(), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             bool anyReplace = false;
             foreach (AutoPlanItem pi in plan) if (pi.ReplaceOwnerUuids.Count > 0) { anyReplace = true; break; }
-            string confirm = sb.ToString() + (anyReplace ? "\n\n注意：带「会替换」的项目会把该键从原功能清掉，再给新工具使用。" : "") +
-                             (anyReplace ? "\n\n是否应用这些调整（包括替换上面标注的原功能快捷键）？" : "\n\n是否应用这些调整？");
-            if (needWrite) confirm += "\n\n请确认 CSP 已经保存并关闭；如果还开着，请先点「否」，关闭 CSP 后再点一次。";
-            if (MessageBox.Show(confirm, "歪的魔幻轮盘", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            string confirm = sb.ToString() + (anyReplace ? L10n.T("msg.autoReplaceNotice") : "") +
+                             (anyReplace ? L10n.T("msg.autoConfirmReplace") : L10n.T("msg.autoConfirmNormal"));
+            if (needWrite) confirm += L10n.T("msg.autoConfirmCloseCsp");
+            if (MessageBox.Show(confirm, L10n.T("app.name"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
             if (needWrite)
@@ -3535,7 +3987,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 string backupMsg;
                 if (!CspWorkspace.BackupNow(null, out backupMsg))
                 {
-                    MessageBox.Show("没有写入 CSP：创建备份失败，已取消本次生成快捷键。\n" + backupMsg, "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(L10n.F("msg.autoBackupFailed", backupMsg), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
             }
@@ -3581,16 +4033,16 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             if (applied > 0)
             {
                 string saveErr;
-                if (!SaveWorkingConfig(out saveErr)) errors.Add("保存圆盘配置失败：" + saveErr);
+                if (!SaveWorkingConfig(out saveErr)) errors.Add(L10n.F("msg.autoSaveFailed", saveErr));
             }
 
             StringBuilder done = new StringBuilder();
-            done.Append("已应用 " + applied + " 个扇区");
-            if (generated > 0) done.Append("，其中 " + generated + " 个写入了新的 CSP 快捷键");
-            done.Append("。");
-            if (applied > 0 && generated > 0) done.Append("\n已自动写入 CSP 当前快捷键文件；请重新打开 CSP 使新快捷键生效。如没出现，再在 CSP 里重新读取当前工作区。");
-            if (errors.Count > 0) done.Append("\n\n有 " + errors.Count + " 项失败：\n· " + string.Join("\n· ", errors.ToArray()));
-            MessageBox.Show(done.ToString(), "歪的魔幻轮盘", MessageBoxButtons.OK, errors.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+            done.Append(L10n.F("msg.autoDoneBase", applied));
+            if (generated > 0) done.Append(L10n.F("msg.autoDoneGen", generated));
+            done.Append(L10n.T("msg.autoDoneEnd"));
+            if (applied > 0 && generated > 0) done.Append(L10n.T("msg.autoDoneReopen"));
+            if (errors.Count > 0) done.Append(L10n.F("msg.autoDoneErrors", errors.Count, string.Join("\n· ", errors.ToArray())));
+            MessageBox.Show(done.ToString(), L10n.T("app.name"), MessageBoxButtons.OK, errors.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
 
         void OpenEmptySectorPicker(int idx)
@@ -3622,7 +4074,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             Commit();
             int count;
             string report = CspConflictChecker.Check(working, out count);
-            MessageBox.Show(report, "快捷键冲突检查", MessageBoxButtons.OK,
+            MessageBox.Show(report, L10n.T("msg.conflictTitle"), MessageBoxButtons.OK,
                 count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
 
@@ -3636,7 +4088,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
         {
             error = "";
             Config c;
-            if (!BuildConfig(out c, false)) { error = "圆盘设置校验未通过"; return false; }
+            if (!BuildConfig(out c, false)) { error = L10n.T("msg.validationFailed"); return false; }
             try { c.Save(jsonPath); }
             catch (Exception ex) { error = ex.Message; return false; }
             app.ApplyConfig(c);
@@ -3670,15 +4122,15 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             public string Wheel;
             public override string ToString()
             {
-                return Action.Name + "    快捷键: " + (string.IsNullOrEmpty(Shortcut) ? "未设置" : Shortcut) +
-                       (string.IsNullOrEmpty(Wheel) ? "" : "    圆盘: " + Wheel);
+                return L10n.F("aa.itemFormat", Action.Name, string.IsNullOrEmpty(Shortcut) ? L10n.T("common.notSet") : Shortcut) +
+                       (string.IsNullOrEmpty(Wheel) ? "" : L10n.F("aa.itemWheel", Wheel));
             }
         }
 
         public AutoActionDialog(SettingsForm owner)
         {
             this.owner = owner;
-            Text = "自动动作快捷键";
+            Text = L10n.T("aa.title");
             ClientSize = new Size(760, 520);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -3687,7 +4139,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             ShowInTaskbar = false;
 
             Label lbl = new Label();
-            lbl.Text = "选择自动动作（可多选），点下方按钮生成一个当前没被占用的快捷键：";
+            lbl.Text = L10n.T("aa.prompt");
             lbl.SetBounds(20, 12, 720, 22);
             Controls.Add(lbl);
 
@@ -3699,7 +4151,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             Controls.Add(list);
 
             wheelChk = new CheckBox();
-            wheelChk.Text = "同时放到圆盘里第一个空的扇区";
+            wheelChk.Text = L10n.T("aa.putInWheel");
             wheelChk.Checked = true;
             wheelChk.SetBounds(20, 380, 500, 24);
             Controls.Add(wheelChk);
@@ -3710,19 +4162,19 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             Controls.Add(info);
 
             Button applyBtn = new Button();
-            applyBtn.Text = "生成空闲快捷键并应用";
+            applyBtn.Text = L10n.T("aa.btnApply");
             applyBtn.SetBounds(20, 468, 200, 32);
             applyBtn.Click += delegate { ApplySelected(); };
             Controls.Add(applyBtn);
 
             Button refreshBtn = new Button();
-            refreshBtn.Text = "刷新";
+            refreshBtn.Text = L10n.T("common.refresh");
             refreshBtn.SetBounds(230, 468, 80, 32);
             refreshBtn.Click += delegate { ReloadList(); };
             Controls.Add(refreshBtn);
 
             Button closeBtn = new Button();
-            closeBtn.Text = "关闭";
+            closeBtn.Text = L10n.T("common.close");
             closeBtn.SetBounds(660, 468, 80, 32);
             closeBtn.Click += delegate { Close(); };
             Controls.Add(closeBtn);
@@ -3771,19 +4223,19 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 return string.Compare(x.Action.Name, y.Action.Name, StringComparison.CurrentCulture);
             });
             foreach (Entry e in entries) list.Items.Add(e);
-            info.Text = "CSP 工作区：" + wsName + "（" + file + "）\n共 " + acts.Count + " 个自动动作；未设置快捷键的排在最上面。";
+            info.Text = L10n.F("aa.info", wsName, file, acts.Count);
         }
 
         void ApplySelected()
         {
             if (list.SelectedItems.Count == 0)
             {
-                MessageBox.Show("请先在上面选中一个或多个自动动作。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(L10n.T("aa.selectFirst"), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (CspWorkspace.IsCspRunning())
             {
-                MessageBox.Show("请先在 CSP 里保存文件并关闭 CSP，然后再点「生成空闲快捷键并应用」。\n（CSP 运行时写入的工作区可能被它退出时覆盖）", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(L10n.T("aa.cspRunning"), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             List<Profile> profiles = owner.GetWorkingProfilesForDialog();
@@ -3798,7 +4250,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                 int mod;
                 if (!CspWorkspace.FindFreeCombo(profiles, extra, null, out combo, out key, out mod))
                 {
-                    lines.Add(e.Action.Name + "：没有找到空闲组合键");
+                    lines.Add(L10n.F("aa.noFreeCombo", e.Action.Name));
                     continue;
                 }
                 string msg;
@@ -3841,15 +4293,15 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
                         if (inWheel) break;
                     }
                 }
-                lines.Add(e.Action.Name + " → " + combo + (inWheel ? "（已放进圆盘）" : "（只写入 CSP）"));
+                lines.Add(e.Action.Name + " → " + combo + (inWheel ? L10n.T("aa.inWheel") : L10n.T("aa.cspOnly")));
                 done++;
             }
             if (done > 0)
             {
                 string err;
-                if (!owner.SaveWorkingConfig(out err)) lines.Add("保存圆盘设置失败：" + err);
+                if (!owner.SaveWorkingConfig(out err)) lines.Add(L10n.F("aa.saveFailed", err));
             }
-            MessageBox.Show("已处理 " + done + " 个自动动作：\n" + string.Join("\n", lines.ToArray()) + "\n\n已自动写入 CSP 当前快捷键文件；请重新打开 CSP 后生效。如没出现，再在 CSP 里重新读取当前工作区。", "歪的魔幻轮盘", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(L10n.F("aa.done", done, string.Join("\n", lines.ToArray())), L10n.T("app.name"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             ReloadList();
         }
     }
@@ -3892,7 +4344,9 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             string dir = AppDomain.CurrentDomain.BaseDirectory;
             jsonPath = Path.Combine(dir, "PenRadial.json");
             iniPath = Path.Combine(dir, "PenRadial.ini");
+            L10n.Initialize("");
             cfg = Config.Load(jsonPath, iniPath);
+            L10n.Initialize(cfg.Language);
 
             ringHook.OnDirection = delegate(int idx) { HandleRingKey(idx); };
             form = new RadialForm(cfg);
@@ -3948,21 +4402,64 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             form.ShowAt(Cursor.Position);
         }
 
+        ToolStripItem miSettings, miShow, miReload, miFolder, miWheelUpdates, miAuthorGithub, miExit;
+        ToolStripMenuItem miSwitchPreset;
+
         void BuildTray()
         {
             tray = new NotifyIcon();
             tray.Icon = SystemIcons.Application;
-            tray.Text = "歪的魔幻轮盘";
             tray.Visible = true;
             ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add("设置…", null, delegate { ShowSettings(); });
-            menu.Items.Add("在光标处显示", null, delegate { ShowRadialNow(); });
-            menu.Items.Add("重新载入配置", null, delegate { ReloadFromDisk(); });
-            menu.Items.Add("打开配置文件夹", null, delegate { try { Process.Start("explorer.exe", "/select,\"" + jsonPath + "\""); } catch { } });
+            miSettings = menu.Items.Add("", null, delegate { ShowSettings(); });
+            miShow = menu.Items.Add("", null, delegate { ShowRadialNow(); });
+            miSwitchPreset = new ToolStripMenuItem("");
+            menu.Items.Add(miSwitchPreset);
+            miReload = menu.Items.Add("", null, delegate { ReloadFromDisk(); });
+            miFolder = menu.Items.Add("", null, delegate { try { Process.Start("explorer.exe", "/select,\"" + jsonPath + "\""); } catch { } });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("退出", null, delegate { ExitApp(); });
+            miWheelUpdates = menu.Items.Add("", null, delegate { try { ProcessStartInfo psi = new ProcessStartInfo("https://github.com/wsmswjy/waijiang-magic-wheel"); psi.UseShellExecute = true; Process.Start(psi); } catch { } });
+            miAuthorGithub = menu.Items.Add("", null, delegate { try { ProcessStartInfo psi = new ProcessStartInfo("https://github.com/wsmswjy"); psi.UseShellExecute = true; Process.Start(psi); } catch { } });
+            menu.Items.Add(new ToolStripSeparator());
+            miExit = menu.Items.Add("", null, delegate { ExitApp(); });
             tray.ContextMenuStrip = menu;
             tray.DoubleClick += delegate { ShowRadialNow(); };
+            RefreshTrayLanguage();
+            L10n.LanguageChanged += OnTrayLanguageChanged;
+        }
+
+        void OnTrayLanguageChanged(object sender, EventArgs e)
+        {
+            if (settings != null && !settings.IsDisposed && settings.InvokeRequired)
+            {
+                try { settings.BeginInvoke((MethodInvoker)delegate { RefreshTrayLanguage(); }); }
+                catch { }
+                return;
+            }
+            RefreshTrayLanguage();
+        }
+
+        void RefreshTrayLanguage()
+        {
+            if (tray != null)
+            {
+                string t = L10n.T("app.name");
+                if (t.Length > 63) t = t.Substring(0, 63);
+                tray.Text = t;
+            }
+            if (miSettings != null) miSettings.Text = L10n.T("tray.settings");
+            if (miShow != null) miShow.Text = L10n.T("tray.showAtCursor");
+            if (miSwitchPreset != null)
+            {
+                miSwitchPreset.Text = L10n.T("preset.trayMenu");
+                RebuildPresetMenu();
+            }
+            if (miReload != null) miReload.Text = L10n.T("tray.reloadConfig");
+            if (miFolder != null) miFolder.Text = L10n.T("tray.openConfigFolder");
+            if (miWheelUpdates != null) miWheelUpdates.Text = L10n.T("tray.wheelUpdates");
+            if (miAuthorGithub != null) miAuthorGithub.Text = L10n.T("tray.authorGithub");
+            if (miExit != null) miExit.Text = L10n.T("tray.exit");
+            if (form != null && !form.IsDisposed) form.Invalidate();
         }
 
         void ReloadFromDisk()
@@ -3970,10 +4467,36 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             ApplyConfig(Config.Load(jsonPath, iniPath));
         }
 
+        void RebuildPresetMenu()
+        {
+            if (miSwitchPreset == null || cfg == null) return;
+            cfg.Normalize();
+            miSwitchPreset.DropDownItems.Clear();
+            for (int i = 0; i < cfg.Presets.Count; i++)
+            {
+                int idx = i;
+                ToolStripMenuItem item = new ToolStripMenuItem(cfg.Presets[i].Name);
+                item.Checked = (i == cfg.ActivePreset);
+                item.Click += delegate { SwitchPresetImmediate(idx); };
+                miSwitchPreset.DropDownItems.Add(item);
+            }
+        }
+
+        void SwitchPresetImmediate(int idx)
+        {
+            if (cfg == null) return;
+            if (!cfg.SwitchPreset(idx)) return;
+            try { cfg.Save(jsonPath); } catch { }
+            ApplyConfig(cfg);
+        }
+
         public void ApplyConfig(Config c)
         {
             cfg = c;
+            cfg.Normalize();
+            L10n.ApplyConfigured(cfg.Language, true);
             RebuildHotkeys();
+            RebuildPresetMenu();
             form.UpdateConfig(cfg);
             if (settings != null) settings.ReloadFromConfig();
         }
@@ -4008,7 +4531,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             }
             if (failed.Count > 0 && tray != null)
             {
-                tray.ShowBalloonTip(4000, "歪的魔幻轮盘", "热键注册失败（可能被其他软件占用）：" + string.Join("、", failed.ToArray()), ToolTipIcon.Warning);
+                tray.ShowBalloonTip(4000, L10n.T("app.name"), L10n.F("tray.hotkeyFailed", string.Join(L10n.T("common.listSep"), failed.ToArray())), ToolTipIcon.Warning);
             }
         }
 
@@ -4153,6 +4676,7 @@ EC4FD422C6624AD5BDF56A09A5F0C031|對白框|對白框,对白框,漫畫對白框,�
             foreach (HotkeyWindow h in hks) { try { h.DisposeHotkey(); } catch { } }
             try { form.HideMenu(); form.Dispose(); } catch { }
             try { settings.Dispose(); } catch { }
+            L10n.LanguageChanged -= OnTrayLanguageChanged;
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
             ExitThread();
         }

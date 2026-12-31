@@ -29,7 +29,7 @@ namespace PenRadial
         public CspBindingManagerDialog(SettingsForm owner)
         {
             this.owner = owner;
-            Text = "CSP 绑定管理";
+            Text = L10n.T("binding.title");
             ClientSize = new Size(760, 520);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -38,7 +38,7 @@ namespace PenRadial
             ShowInTaskbar = false;
 
             Label lbl = new Label();
-            lbl.Text = "列出每个圆盘扇区当前的 CSP 绑定；选中扇区（可多选）后点「解除选中扇区的绑定」：";
+            lbl.Text = L10n.T("binding.header");
             lbl.SetBounds(20, 12, 720, 22);
             Controls.Add(lbl);
 
@@ -52,25 +52,25 @@ namespace PenRadial
             Controls.Add(info);
 
             Button refreshBtn = new SkinButton();
-            refreshBtn.Text = "刷新";
+            refreshBtn.Text = L10n.T("common.refresh");
             refreshBtn.SetBounds(20, 410, 80, 32);
             refreshBtn.Click += delegate { ReloadList(); };
             Controls.Add(refreshBtn);
 
             Button unbindBtn = new SkinButton();
-            unbindBtn.Text = "解除选中扇区的绑定";
-            unbindBtn.SetBounds(110, 410, 190, 32);
+            unbindBtn.Text = L10n.T("binding.btnUnbind");
+            unbindBtn.SetBounds(110, 410, 240, 32);
             unbindBtn.Click += delegate { UnbindSelected(); };
             Controls.Add(unbindBtn);
 
             Button closeBtn = new SkinButton();
-            closeBtn.Text = "关闭";
+            closeBtn.Text = L10n.T("common.close");
             closeBtn.SetBounds(660, 410, 80, 32);
             closeBtn.Click += delegate { Close(); };
             Controls.Add(closeBtn);
 
             Label note = new Label();
-            note.Text = "解除只影响圆盘绑定，不会修改 CSP 工作区中的快捷键。";
+            note.Text = L10n.T("binding.note");
             note.ForeColor = Color.DimGray;
             note.SetBounds(20, 454, 720, 22);
             Controls.Add(note);
@@ -104,23 +104,23 @@ namespace PenRadial
                     Profile p = profiles[pi];
                     if (p == null) continue;
                     profileCount++;
-                    string diskName = string.IsNullOrEmpty(p.Name) ? "(未命名)" : p.Name;
+                    string diskName = string.IsNullOrEmpty(p.Name) ? L10n.T("common.unnamed") : p.Name;
                     int count = p.Items == null ? 0 : Math.Min(8, p.Items.Count);
                     for (int ii = 0; ii < count; ii++)
                     {
                         Item it = p.Items[ii];
                         if (it == null) continue;
 
-                        string label = string.IsNullOrEmpty(it.Label) ? "(无标签)" : it.Label;
+                        string label = string.IsNullOrEmpty(it.Label) ? L10n.T("common.noLabel") : it.Label;
                         string binding = BindingText(funcs, it);
                         string shortcut = ShortcutText(it.CspShortcut);
-                        string text = diskName + " / 第 " + (ii + 1) + " 扇区 / " + label + " / 绑定：" + binding;
-                        if (shortcut.Length > 0) text += "（快捷键：" + shortcut + "）";
+                        string text = L10n.F("binding.rowFormat", diskName, ii + 1, label, binding);
+                        if (shortcut.Length > 0) text += L10n.F("binding.rowShortcut", shortcut);
                         if (!string.IsNullOrEmpty(it.CspCommand) && !string.IsNullOrEmpty(it.Label))
                         {
                             CspFunction labelFunc = FindFunctionByLabel(funcs, it.Label);
                             if (labelFunc != null && !SameBinding(labelFunc, it))
-                                text += "  ⚠ 标签像「" + labelFunc.Name + "」";
+                                text += L10n.F("binding.rowLabelMismatch", L10n.CommandName(labelFunc));
                         }
 
                         Entry e = new Entry();
@@ -137,12 +137,12 @@ namespace PenRadial
             {
                 list.EndUpdate();
             }
-            info.Text = "共 " + profileCount + " 个圆盘、" + sectorCount + " 个扇区。";
+            info.Text = L10n.F("binding.countInfo", profileCount, sectorCount);
         }
 
         static string BindingText(List<CspFunction> funcs, Item it)
         {
-            if (it == null || string.IsNullOrEmpty(it.CspCommand)) return "未绑定";
+            if (it == null || string.IsNullOrEmpty(it.CspCommand)) return L10n.T("common.unbound");
             if (funcs != null)
             {
                 bool isTool = string.Equals(it.CspType, "tool", StringComparison.OrdinalIgnoreCase);
@@ -160,7 +160,7 @@ namespace PenRadial
                         hit = !string.Equals(f.Kind, "tool", StringComparison.OrdinalIgnoreCase) &&
                               string.Equals(f.Command, it.CspCommand, StringComparison.OrdinalIgnoreCase);
                     }
-                    if (hit && !string.IsNullOrEmpty(f.Name)) return f.Name;
+                    if (hit && !string.IsNullOrEmpty(f.Name)) return L10n.CommandName(f);
                 }
             }
             return it.CspCommand;
@@ -195,11 +195,22 @@ namespace PenRadial
             CspFunction found = null;
             foreach (CspFunction f in funcs)
             {
-                if (f == null || f.Aliases == null) continue;
+                if (f == null) continue;
                 bool hit = false;
-                foreach (string a in f.Aliases)
+                if (f.Aliases != null)
                 {
-                    if (CspFunctionCatalog.Norm(a) == norm) { hit = true; break; }
+                    foreach (string a in f.Aliases)
+                    {
+                        if (CspFunctionCatalog.Norm(a) == norm) { hit = true; break; }
+                    }
+                }
+                if (!hit)
+                {
+                    List<string> locNames = L10n.AllLocalizedNames(f);
+                    for (int li = 0; li < locNames.Count; li++)
+                    {
+                        if (CspFunctionCatalog.Norm(locNames[li]) == norm) { hit = true; break; }
+                    }
                 }
                 if (!hit) continue;
                 if (found == null) found = f;
@@ -249,12 +260,11 @@ namespace PenRadial
             }
             if (selected.Count == 0)
             {
-                MessageBox.Show("请先在上面选中一个或多个扇区。", "CSP 绑定管理", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(L10n.T("binding.selectFirst"), L10n.T("binding.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            string confirm = "确定要解除选中的 " + selected.Count + " 个扇区的绑定吗？\n\n" +
-                             "解除只影响圆盘绑定，不会修改 CSP 工作区中的快捷键。";
-            if (MessageBox.Show(confirm, "CSP 绑定管理", MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
+            string confirm = L10n.F("binding.confirm", selected.Count);
+            if (MessageBox.Show(confirm, L10n.T("binding.title"), MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2) != DialogResult.OK)
                 return;
 
@@ -288,19 +298,19 @@ namespace PenRadial
 
             if (done == 0)
             {
-                MessageBox.Show("没有找到选中的扇区，列表可能已变化，请刷新后重试。", "CSP 绑定管理",
+                MessageBox.Show(L10n.T("binding.noneFound"), L10n.T("binding.title"),
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             if (!saved)
             {
-                MessageBox.Show("已解除 " + done + " 个扇区的绑定，但保存配置失败：" + err, "CSP 绑定管理",
+                MessageBox.Show(L10n.F("binding.saveFailed", done, err), L10n.T("binding.title"),
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            string msg = "已解除 " + done + " 个扇区的绑定。\n只影响圆盘绑定，未修改 CSP 工作区。";
-            if (notFound > 0) msg += "\n另有 " + notFound + " 个扇区未找到（列表可能已变化），请刷新后重试。";
-            MessageBox.Show(msg, "CSP 绑定管理", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            string msg = L10n.F("binding.done", done);
+            if (notFound > 0) msg += L10n.F("binding.notFoundExtra", notFound);
+            MessageBox.Show(msg, L10n.T("binding.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 }

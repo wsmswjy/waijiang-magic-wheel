@@ -1,0 +1,31 @@
+Waijiang Magic Wheel · Common Pitfalls & Key Notes
+
+On first launch, Settings displays a one-time startup guide. To review it anytime, click "Tutorial Index".
+Pinned at the top of the index: "Actions that require closing CSP first" and "Importing / switching CSP workspaces".
+
+[Most Common Pitfalls]
+1. Hold mode: Hold hotkey -> move cursor to a sector -> release hotkey to execute. Release in the center or click the center to cancel.
+   A quick tap does not open the wheel; it passes the original key through.
+   Direction keys execute directly: W Up, E Up-Right, D Right, C Down-Right, X Down, Z Down-Left, A Left, Q Up-Left.
+2. Toggle mode: Press once to show, press the same hotkey again to hide; click the center to cancel.
+3. Only clicking an empty label opens the CSP Function Library; filled labels enter text editing and are never overwritten by reverse lookup.
+4. Empty whitelist = all apps. When populated, hotkeys only trigger while a listed app is in the foreground.
+5. Closing the Settings window only hides it to the system tray; click "Exit App" to stop hotkeys completely.
+6. Always click "Save & Apply" after changing settings. If a hotkey doesn't respond, check the system tray, whitelist, and Conflict Check.
+7. Font and Language are on the Global tab. Selecting a language refreshes the UI immediately, and clicking "Save & Apply" saves your choice across restarts.
+
+[CSP Integration Pitfalls]
+1. Always save and close CSP before syncing, generating new shortcuts, or restoring a backup (including when Function Library or Auto-Complete generates new shortcuts).
+2. "Auto-Complete Shortcuts" identifies functions by label/shortcut and binds existing or newly generated shortcuts.
+   "Save & Sync to CSP" writes only already-bound sectors' shortcuts into CSP.
+3. Reverse lookup fills the label only when the label is empty and a shortcut is entered.
+4. CSP Backup / Restore reverts only CSP's workspace (never your wheel config); close CSP before restoring.
+
+[Install / Preserving Legacy Settings]
+- Use the installer to upgrade; it detects your previous folder and preserves settings.
+- If not detected automatically, choose the previous folder manually.
+- If the previous version never saved settings, there is nothing to migrate.
+
+[Credits]
+Waijiang & DeepSeek
+Waijiang: concept, testing, and feedback; DeepSeek: code, UI, and testing.

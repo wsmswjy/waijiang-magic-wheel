@@ -11,8 +11,8 @@ namespace PenRadial
     public sealed class SkinPalette
     {
         public string Id;
-        public string Name;
-        public string Description;
+        public string Name { get { return L10n.T("skin." + Id + ".name"); } }
+        public string Description { get { return L10n.T("skin." + Id + ".desc"); } }
         public bool IsDark;
         public Color Bg;
         public Color Card;
@@ -40,12 +40,12 @@ namespace PenRadial
                 Convert.ToInt32(s.Substring(5, 2), 16));
         }
 
-        static SkinPalette Build(string id, string name, string desc, bool dark,
+        static SkinPalette Build(string id, bool dark,
             string bg, string card, string card2, string text, string sub,
             string accent, string accent2, string border, string onAccent)
         {
             SkinPalette p = new SkinPalette();
-            p.Id = id; p.Name = name; p.Description = desc; p.IsDark = dark;
+            p.Id = id; p.IsDark = dark;
             p.Bg = Hex(bg); p.Card = Hex(card); p.Card2 = Hex(card2);
             p.Text = Hex(text); p.Sub = Hex(sub);
             p.Accent = Hex(accent); p.Accent2 = Hex(accent2);
@@ -56,16 +56,16 @@ namespace PenRadial
         static List<SkinPalette> BuildSkins()
         {
             List<SkinPalette> list = new List<SkinPalette>();
-            list.Add(Build("light", "晴空浅色", "干净轻盈 · 适合白天", false,
+            list.Add(Build("light", false,
                 "#F4F8FD", "#FFFFFF", "#E8F1FC", "#1F2A37", "#64748B",
                 "#3B82F6", "#6ED0F5", "#D5E2F1", "#FFFFFF"));
-            list.Add(Build("dark", "深空霓虹", "深色护眼 · 霓虹点缀", true,
+            list.Add(Build("dark", true,
                 "#0A0F1D", "#111A2C", "#17243B", "#EAF2FF", "#94A7C6",
                 "#5EE7FF", "#A78BFA", "#24324C", "#04131A"));
-            list.Add(Build("sketch", "手绘画室", "纸张质感 · 温暖手绘", false,
+            list.Add(Build("sketch", false,
                 "#F7F0E3", "#FFFCF5", "#F1E5D1", "#3F3A33", "#7D7265",
                 "#E07A56", "#84A086", "#E2D4BF", "#FFFFFF"));
-            list.Add(Build("gold", "黑金极简", "哑光黑 · 细金线", true,
+            list.Add(Build("gold", true,
                 "#0A0A0D", "#141419", "#1C1B21", "#F3EEE5", "#A69E8F",
                 "#C8A96A", "#8D7B52", "#2B2930", "#14110B"));
             return list;
@@ -131,17 +131,14 @@ namespace PenRadial
         {
             if (string.IsNullOrEmpty(text)) return false;
             text = text.Trim();
-            switch (text)
-            {
-                case "保存并应用":
-                case "保存并同步到 CSP":
-                case "CSP 功能库…":
-                case "应用所选功能":
-                case "填入当前扇区":
-                case "恢复选中备份":
-                case "一键恢复最新备份":
-                    return true;
-            }
+            if (text == L10n.T("bottom.btnSave") ||
+                text == L10n.T("global.btnSyncCsp") ||
+                text == L10n.T("global.btnCspLib") ||
+                text == L10n.T("lib.btnApply") ||
+                text == L10n.T("lib.btnTarget") ||
+                text == L10n.T("backup.btnRestore") ||
+                text == L10n.T("backup.btnRestoreLatest"))
+                return true;
             return false;
         }
 
@@ -277,6 +274,20 @@ namespace PenRadial
             else if (c is Button)
             {
                 StyleButton((Button)c, p);
+            }
+            else if (c is RadioButton)
+            {
+                c.ForeColor = p.Text;
+                c.BackColor = Color.Transparent;
+            }
+            else if (c is LinkLabel)
+            {
+                LinkLabel ll = (LinkLabel)c;
+                ll.LinkColor = p.Accent;
+                ll.ActiveLinkColor = p.Accent;
+                ll.VisitedLinkColor = p.Accent;
+                ll.ForeColor = p.Accent;
+                ll.BackColor = Color.Transparent;
             }
             else if (c is Label)
             {
@@ -626,7 +637,7 @@ namespace PenRadial
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             DrawMode = TabDrawMode.OwnerDrawFixed;
             SizeMode = TabSizeMode.Fixed;
-            ItemSize = new Size(104, 32);
+            ItemSize = new Size(124, 32);
             Padding = new Point(12, 4);
             Appearance = TabAppearance.FlatButtons;
         }
